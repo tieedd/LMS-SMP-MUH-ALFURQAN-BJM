@@ -755,16 +755,31 @@
               <div>
                 <h1 id="judul-akun" class="page-title">Akun Guru &amp; Wali Kelas</h1>
                 <p class="page-desc">
-                  Buat akun guru atau wali kelas, atur penugasan kelas dan mapel, atau kirim link
-                  reset kata sandi.
+                  Undang guru atau wali kelas lewat Excel (cukup login Google), buat akun manual,
+                  atau atur penugasan kelas dan mapel.
                 </p>
               </div>
               <div class="header-actions">
+                <button type="button" id="btn-template-guru-excel" class="btn btn-secondary">
+                  Unduh Template Guru
+                </button>
+                <label for="input-import-guru-excel" class="btn btn-secondary btn-file">
+                  Unggah Data Guru
+                  <input
+                    type="file"
+                    id="input-import-guru-excel"
+                    accept=".xlsx,.xls,.csv"
+                    hidden
+                  />
+                </label>
                 <button type="button" id="btn-tambah-akun" class="btn btn-primary">
                   + Tambah Akun Guru
                 </button>
               </div>
             </div>
+
+            <!-- Pratinjau Unggah Excel Data Guru -->
+            <div id="guru-import-preview-panel" class="panel panel-spaced" hidden></div>
 
             <div id="akun-container" class="data-area"></div>
           </section>
@@ -791,7 +806,7 @@
                 <div>
                   <h2 class="section-subtitle">Cadangkan Data Sekolah</h2>
                   <p class="section-hint">
-                    Semua koleksi sekolah akan disusun ke dalam 1 file Excel berisi 8 lembar kerja
+                    Semua koleksi sekolah akan disusun ke dalam 1 file Excel berisi 9 lembar kerja
                     untuk arsip sekolah.
                   </p>
                 </div>
@@ -830,11 +845,11 @@
                 </div>
                 <div class="guide-content">
                   <p class="guide-step-num">Langkah 1</p>
-                  <h2 class="guide-title">Masuk dengan Akun Sekolah</h2>
+                  <h2 class="guide-title">Masuk dengan Akun Google Sekolah</h2>
                   <p class="guide-text">
-                    Ketik email dan kata sandi Anda di halaman depan, atau pilih tombol Masuk dengan
-                    Akun Google. Jika lupa kata sandi, tekan tulisan <strong>Lupa kata sandi?</strong>
-                    untuk menerima link pembaruan lewat email.
+                    Jika email Anda sudah didaftarkan Admin (status <strong>Menunggu login pertama</strong>),
+                    cukup tekan tombol utama <strong>Masuk dengan Akun Google</strong> memakai email tersebut
+                    tanpa perlu kata sandi. Atau masuk memakai email dan kata sandi jika dibuatkan manual oleh Admin.
                   </p>
                 </div>
               </article>
@@ -857,9 +872,10 @@
                   <h2 class="guide-title">Periksa Daftar Siswa</h2>
                   <p class="guide-text">
                     Buka menu <strong>Data</strong> (atau pilih <strong>Data Siswa</strong>) untuk
-                    memastikan daftar nama siswa di kelas Anda sudah sesuai. Admin sekolah dapat
-                    mengelola siswa, kelas &amp; mapel, akun guru, serta cadangan data lewat
-                    halaman terpisah di menu <strong>Data Sekolah</strong>.
+                    memastikan daftar nama siswa di kelas Anda sudah sesuai. Admin dapat mengunggah
+                    daftar siswa dari Excel (kelas baru otomatis dibuat), mengatur beberapa guru per
+                    mapel di <strong>Kelas &amp; Mapel</strong>, serta mengundang guru massal lewat
+                    Excel di <strong>Akun Guru</strong>.
                   </p>
                   <div class="guide-actions">
                     <button type="button" class="btn btn-secondary btn-sm guide-shortcut-btn" data-guide-menu="data-siswa">

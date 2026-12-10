@@ -24,6 +24,8 @@ import { APP_NAME, APP_SHORT_NAME, SEKOLAH } from './config.js';
 import {
   downloadTemplateSiswaExcel,
   parseSiswaExcelFile,
+  downloadTemplateGuruExcel,
+  parseGuruExcelFile,
   exportBackupSemuaDataExcel
 } from './excel.js';
 
@@ -35,10 +37,12 @@ let daftarSiswa = [];
 let daftarKelas = [];
 let daftarMapel = [];
 let daftarAkun = [];
+let daftarUndanganGuru = [];
 let akunSudahDimuat = false;
 let profilPengguna = null;
 let menuAktif = 'absen';
 let previewImportState = null;
+let previewImportGuruState = null;
 const menuChangeCallbacks = [];
 const rekapPerluRefresh = { absen: true, nilai: true };
 
@@ -146,16 +150,9 @@ export function getMapelYangDiizinkan() {
   if (profilPengguna.role === 'admin' || profilPengguna.role === 'wali_kelas') {
     return null; // null = semua mapel
   }
-  const setMapel = new Set(
-    Array.isArray(profilPengguna.mapelDiampu) ? profilPengguna.mapelDiampu : []
-  );
-  const uid = profilPengguna.uid || profilPengguna.id;
-  daftarMapel.forEach((m) => {
-    if (uid && m.guruId === uid && m.nama) {
-      setMapel.add(m.nama);
-    }
-  });
-  return Array.from(setMapel);
+  return Array.isArray(profilPengguna.mapelDiampu)
+    ? Array.from(new Set(profilPengguna.mapelDiampu.filter(Boolean)))
+    : [];
 }
 
 // ==========================================================================
@@ -597,11 +594,10 @@ export function sinkronkanDropdownKelas() {
 }
 
 export async function muatDataKelasDanMapel() {
-  const { auth, db } = getFirebaseServices();
+  const { db } = getFirebaseServices();
   const role = getPeranPengguna();
   const kelasDiizinkan = getKelasYangDiizinkan();
   const mapelDiampu = Array.isArray(profilPengguna?.mapelDiampu) ? profilPengguna.mapelDiampu : [];
-  const uid = auth.currentUser?.uid || '';
 
   try {
     // 1. Muat kelas
@@ -627,22 +623,17 @@ export async function muatDataKelasDanMapel() {
     kelasItems.sort((a, b) => String(a.nama || a.id).localeCompare(String(b.nama || b.id), 'id'));
     daftarKelas = kelasItems;
 
-    // 2. Muat mapel (query penuh tanpa filter hanya untuk admin)
+    // 2. Muat mapel (query penuh tanpa filter hanya untuk admin; guru memakai mapelDiampu)
     const mapelMap = new Map();
     if (role === 'admin') {
       const snap = await getDocs(collection(db, 'mapel'));
       snap.forEach((d) => mapelMap.set(d.id, { id: d.id, ...d.data() }));
     } else if (role === 'guru') {
-      const tugasQuery = [];
-      if (uid) {
-        tugasQuery.push(getDocs(query(collection(db, 'mapel'), where('guruId', '==', uid))));
-      }
       const mapelUnik = Array.from(new Set(mapelDiampu.filter(Boolean)));
-      mapelUnik.forEach((m) => {
-        tugasQuery.push(getDocs(query(collection(db, 'mapel'), where('nama', '==', m))));
-      });
-      if (tugasQuery.length > 0) {
-        const snaps = await Promise.all(tugasQuery);
+      if (mapelUnik.length > 0) {
+        const snaps = await Promise.all(
+          mapelUnik.map((m) => getDocs(query(collection(db, 'mapel'), where('nama', '==', m))))
+        );
         snaps.forEach((snap) => {
           snap.forEach((d) => mapelMap.set(d.id, { id: d.id, ...d.data() }));
         });
@@ -770,7 +761,6 @@ export async function isiKelasDanMapelAwal() {
       if (!daftarMapel.some((item) => item.id === id)) {
         batch.set(doc(db, 'mapel', id), {
           nama: m,
-          guruId: '',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp()
         });
@@ -1043,7 +1033,7 @@ function renderPratinjauImport() {
     return;
   }
 
-  const { fileName, allRows, validRows, invalidRows } = previewImportState;
+  const { fileName, allRows, validRows, invalidRows, kelasBaruList = [] } = previewImportState;
   panel.hidden = false;
 
   const cardsHtml = allRows
@@ -1057,7 +1047,7 @@ function renderPratinjauImport() {
           <p class="student-meta num">
             NIS: ${escapeHtml(r.nis || '(Kosong)')} · Kelas: ${escapeHtml(
         r.kelas || '(Kosong)'
-      )} · JK: ${escapeHtml(r.jk || '(Kosong)')}
+      )}${r.kelasBaru ? ' (Kelas baru)' : ''} · JK: ${escapeHtml(r.jk || '(Kosong)')}
           </p>
           <p class="${r.valid ? 'ok-reason-text' : 'error-reason-text'}" style="margin:6px 0 0">
             ${r.valid ? 'Siap disimpan' : escapeHtml(r.alasanError)}
@@ -1075,7 +1065,7 @@ function renderPratinjauImport() {
         <td class="td-center num">${r.barisKe}</td>
         <td class="num">${escapeHtml(r.nis || '-')}</td>
         <td><strong>${escapeHtml(r.nama || '-')}</strong></td>
-        <td>${escapeHtml(r.kelas || '-')}</td>
+        <td>${escapeHtml(r.kelas || '-')}${r.kelasBaru ? ' <span class="status-badge status-badge--info">Baru</span>' : ''}</td>
         <td class="td-center">${escapeHtml(r.jk || '-')}</td>
         <td>
           ${
@@ -1088,6 +1078,15 @@ function renderPratinjauImport() {
     `
     )
     .join('');
+
+  const infoKelasBaru =
+    kelasBaruList.length > 0
+      ? `<div class="alert-banner alert-banner--info" style="margin-bottom:12px;">
+          <strong>Kelas baru yang akan dibuat:</strong> ${kelasBaruList
+            .map((k) => `${escapeHtml(k.nama)} (${k.jumlahSiswa} siswa)`)
+            .join(', ')}
+        </div>`
+      : '';
 
   const infoMerah =
     invalidRows.length > 0
@@ -1123,6 +1122,7 @@ function renderPratinjauImport() {
       <span class="preview-stat preview-stat--err">Bermasalah (Merah): ${invalidRows.length}</span>
     </div>
 
+    ${infoKelasBaru}
     ${infoMerah}
 
     <div class="card-list">${cardsHtml}</div>
@@ -1160,9 +1160,38 @@ async function simpanHasilImportBatch() {
   const validRows = previewImportState.validRows;
   const skippedCount = previewImportState.invalidRows.length;
 
+  // Tentukan kelas baru yang belum ada di daftarKelas dan buat dokumen kelas/{nama} TERLEBIH DAHULU
+  const kelasAdaSet = new Set(
+    daftarKelas.map((k) => String(k.nama || k.id || '').trim().toUpperCase()).filter(Boolean)
+  );
+  const kelasBaruNamaList = Array.from(
+    new Set(
+      validRows
+        .map((r) => String(r.kelas || '').trim())
+        .filter((nama) => nama && !kelasAdaSet.has(nama.toUpperCase()))
+    )
+  ).sort((a, b) => a.localeCompare(b, 'id'));
+
   try {
-    // Dipecah per 500 data sesuai batas maksimal writeBatch Firestore
     const chunkSize = 500;
+
+    // 1. Simpan kelas baru lebih dulu agar lolos validasi kelasExists() pada rules siswa
+    for (let i = 0; i < kelasBaruNamaList.length; i += chunkSize) {
+      const chunkKelas = kelasBaruNamaList.slice(i, i + chunkSize);
+      const batchKelas = writeBatch(db);
+      chunkKelas.forEach((namaKelas) => {
+        batchKelas.set(doc(db, 'kelas', namaKelas), {
+          nama: namaKelas,
+          waliKelas: '',
+          tahunAjaran: '2026/2027',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+      });
+      await batchKelas.commit();
+    }
+
+    // 2. Simpan siswa per 500 data sesuai batas maksimal writeBatch Firestore
     for (let i = 0; i < validRows.length; i += chunkSize) {
       const chunk = validRows.slice(i, i + chunkSize);
       const batch = writeBatch(db);
@@ -1181,7 +1210,13 @@ async function simpanHasilImportBatch() {
 
     const catatanLewat =
       skippedCount > 0 ? ` (${skippedCount} baris bermasalah dilewati.)` : '';
-    tampilkanSukses(`${validRows.length} data siswa berhasil disimpan.${catatanLewat}`);
+    if (kelasBaruNamaList.length > 0) {
+      tampilkanSukses(
+        `Selesai: ${validRows.length} siswa disimpan, ${kelasBaruNamaList.length} kelas baru dibuat.${catatanLewat}`
+      );
+    } else {
+      tampilkanSukses(`${validRows.length} data siswa berhasil disimpan.${catatanLewat}`);
+    }
     tutupPratinjauImport();
     await muatDataSiswa();
   } catch (error) {
@@ -1521,6 +1556,20 @@ async function hapusKelas(kelas) {
   }
 }
 
+function getGuruPengampuByMapel(namaMapel) {
+  const target = String(namaMapel || '').trim();
+  if (!target) return [];
+  return daftarAkun
+    .filter(
+      (a) =>
+        a.role === 'guru' &&
+        a.aktif !== false &&
+        Array.isArray(a.mapelDiampu) &&
+        a.mapelDiampu.includes(target)
+    )
+    .sort((a, b) => String(a.nama || '').localeCompare(String(b.nama || ''), 'id'));
+}
+
 async function bukaFormMapel(mapelEdit = null) {
   if (!isAdmin()) return;
   if (!akunSudahDimuat) {
@@ -1528,15 +1577,36 @@ async function bukaFormMapel(mapelEdit = null) {
   }
 
   const isEdit = Boolean(mapelEdit);
-  const guruOptions = daftarAkun
-    .filter((a) => a.role === 'guru' || a.role === 'admin')
-    .map(
-      (a) =>
-        `<option value="${escapeHtml(a.uid || a.id)}" ${
-          mapelEdit?.guruId === (a.uid || a.id) ? 'selected' : ''
-        }>${escapeHtml(a.nama)} (${escapeHtml(a.email)})</option>`
-    )
-    .join('');
+  const namaLama = isEdit ? String(mapelEdit.nama || '').trim() : '';
+  const guruAktifList = daftarAkun
+    .filter((a) => a.role === 'guru' && a.aktif !== false)
+    .sort((a, b) => String(a.nama || '').localeCompare(String(b.nama || ''), 'id'));
+
+  const checkboxGuruHtml =
+    guruAktifList.length === 0
+      ? '<p class="section-hint" style="margin:6px 0;">Belum ada akun guru aktif. Tambahkan guru di menu Akun Guru terlebih dahulu.</p>'
+      : `<div class="checkbox-grid" id="mapel-guru-checkbox-grid">
+          ${guruAktifList
+            .map((a) => {
+              const uid = a.uid || a.id;
+              const sudahMengampu =
+                isEdit && Array.isArray(a.mapelDiampu) && a.mapelDiampu.includes(namaLama);
+              const searchKey = `${a.nama || ''} ${a.email || ''}`.toLowerCase();
+              return `
+                <label class="checkbox-option mapel-guru-cb-item" data-search="${escapeHtml(
+                  searchKey
+                )}">
+                  <input type="checkbox" name="mapel-guru-cb" value="${escapeHtml(uid)}" ${
+                sudahMengampu ? 'checked' : ''
+              } />
+                  <span>${escapeHtml(a.nama || '-')} <small style="color:var(--text-muted)">(${escapeHtml(
+                a.email || '-'
+              )})</small></span>
+                </label>
+              `;
+            })
+            .join('')}
+        </div>`;
 
   const form = document.createElement('form');
   form.className = 'email-form';
@@ -1555,11 +1625,18 @@ async function bukaFormMapel(mapelEdit = null) {
       />
     </div>
     <div class="form-group">
-      <label for="modal-mapel-guru" class="form-label">Guru Pengampu (Opsional)</label>
-      <select id="modal-mapel-guru" class="form-input">
-        <option value="">-- Belum Ditentukan --</option>
-        ${guruOptions}
-      </select>
+      <label for="modal-mapel-cari-guru" class="form-label">Guru Pengampu (Boleh Pilih Lebih dari Satu)</label>
+      <input
+        type="search"
+        id="modal-mapel-cari-guru"
+        class="form-input"
+        placeholder="Cari nama atau email guru..."
+        ${guruAktifList.length === 0 ? 'disabled' : ''}
+      />
+      <div class="checkbox-list-scroll">${checkboxGuruHtml}</div>
+      <p class="section-hint" style="margin:6px 0 0; font-size:13px;">
+        Centang semua guru yang mengajar mata pelajaran ini (maksimal 20 mapel per guru).
+      </p>
     </div>
     <div class="modal-footer">
       <button type="button" id="btn-batal-mapel" class="btn btn-secondary">Batal</button>
@@ -1569,14 +1646,67 @@ async function bukaFormMapel(mapelEdit = null) {
     </div>
   `;
 
+  const searchInput = form.querySelector('#modal-mapel-cari-guru');
+  searchInput?.addEventListener('input', () => {
+    const q = searchInput.value.trim().toLowerCase();
+    form.querySelectorAll('.mapel-guru-cb-item').forEach((item) => {
+      const hay = item.dataset.search || '';
+      item.style.display = !q || hay.includes(q) ? '' : 'none';
+    });
+  });
+
   form.querySelector('#btn-batal-mapel').addEventListener('click', tutupModal);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const nama = form.querySelector('#modal-mapel-nama').value.trim();
-    const guruId = form.querySelector('#modal-mapel-guru').value;
     if (!nama) {
       tampilkanError('Nama mata pelajaran wajib diisi.');
       return;
+    }
+
+    const duplikatMapel = daftarMapel.some(
+      (m) =>
+        m.id !== (isEdit ? mapelEdit.id : '') &&
+        String(m.nama || '').trim().toLowerCase() === nama.toLowerCase()
+    );
+    if (duplikatMapel) {
+      tampilkanError(`Mata pelajaran "${nama}" sudah terdaftar.`);
+      return;
+    }
+
+    const selectedUids = new Set(
+      Array.from(form.querySelectorAll('input[name="mapel-guru-cb"]:checked')).map((cb) => cb.value)
+    );
+
+    // Hitung perubahan mapelDiampu semua akun guru
+    const guruPerluUpdate = [];
+    for (const akun of daftarAkun) {
+      if (akun.role !== 'guru') continue;
+      const uid = akun.uid || akun.id;
+      const currentList = Array.isArray(akun.mapelDiampu) ? akun.mapelDiampu.filter(Boolean) : [];
+      let nextList;
+
+      if (akun.aktif !== false) {
+        const base = currentList.filter((m) => m !== nama && (!isEdit || m !== namaLama));
+        nextList = selectedUids.has(uid) ? [...base, nama] : base;
+        if (nextList.length > 20) {
+          tampilkanError(
+            `Guru "${akun.nama}" sudah mengampu ${nextList.length} mata pelajaran (batas maksimal 20 mapel per guru). Lepas salah satu mapel terlebih dahulu.`
+          );
+          return;
+        }
+      } else if (isEdit && namaLama !== nama && currentList.includes(namaLama)) {
+        nextList = Array.from(new Set(currentList.map((m) => (m === namaLama ? nama : m))));
+      } else {
+        continue;
+      }
+
+      const berubah =
+        currentList.length !== nextList.length ||
+        currentList.some((val, idx) => val !== nextList[idx]);
+      if (berubah) {
+        guruPerluUpdate.push({ uid, mapelDiampu: nextList });
+      }
     }
 
     const submitBtn = form.querySelector('#btn-simpan-mapel');
@@ -1587,36 +1717,49 @@ async function bukaFormMapel(mapelEdit = null) {
     const mapelId = isEdit ? mapelEdit.id : buatIdAman(nama.toLowerCase()) || `mapel_${Date.now()}`;
 
     try {
+      // Simpan mapel + sinkronisasi mapelDiampu semua guru terkait menggunakan writeBatch
+      const batchPertama = writeBatch(db);
       if (isEdit) {
-        await updateDoc(doc(db, 'mapel', mapelId), {
+        batchPertama.update(doc(db, 'mapel', mapelId), {
           nama,
-          guruId,
           updatedAt: serverTimestamp()
         });
       } else {
-        await setDoc(doc(db, 'mapel', mapelId), {
+        batchPertama.set(doc(db, 'mapel', mapelId), {
           nama,
-          guruId,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp()
         });
       }
 
-      // Sinkronkan mapelDiampu pada akun guru bila dipilih
-      if (guruId) {
-        const guruAkun = daftarAkun.find((a) => (a.uid || a.id) === guruId);
-        if (guruAkun && guruAkun.role === 'guru') {
-          const mapelBaru = Array.from(new Set([...(guruAkun.mapelDiampu || []), nama])).slice(0, 20);
-          await updateDoc(doc(db, 'users', guruId), {
-            mapelDiampu: mapelBaru,
+      const sisaGuru = [];
+      guruPerluUpdate.forEach((item, idx) => {
+        if (idx < 499) {
+          batchPertama.update(doc(db, 'users', item.uid), {
+            mapelDiampu: item.mapelDiampu,
             updatedAt: serverTimestamp()
           });
+        } else {
+          sisaGuru.push(item);
         }
+      });
+      await batchPertama.commit();
+
+      for (let i = 0; i < sisaGuru.length; i += 500) {
+        const chunk = sisaGuru.slice(i, i + 500);
+        const extraBatch = writeBatch(db);
+        chunk.forEach((item) => {
+          extraBatch.update(doc(db, 'users', item.uid), {
+            mapelDiampu: item.mapelDiampu,
+            updatedAt: serverTimestamp()
+          });
+        });
+        await extraBatch.commit();
       }
 
       tutupModal();
       tampilkanSukses(`Mata pelajaran "${nama}" berhasil disimpan.`);
-      await muatDataKelasDanMapel();
+      await Promise.all([muatDataKelasDanMapel(), muatDaftarAkun(false)]);
       renderHalamanAkademik();
     } catch (error) {
       submitBtn.disabled = false;
@@ -1668,9 +1811,6 @@ export async function renderHalamanAkademik() {
     await muatDaftarAkun(false);
   }
 
-  const guruById = new Map();
-  daftarAkun.forEach((a) => guruById.set(a.uid || a.id, a.nama || a.email));
-
   const butuhIsiAwal = daftarKelas.length === 0 && daftarMapel.length === 0;
 
   const kelasRows = daftarKelas
@@ -1709,11 +1849,13 @@ export async function renderHalamanAkademik() {
     .join('');
 
   const mapelRows = daftarMapel
-    .map(
-      (m) => `
+    .map((m) => {
+      const guruList = getGuruPengampuByMapel(m.nama).map((g) => g.nama || g.email);
+      const guruTeks = guruList.length > 0 ? guruList.join(', ') : 'Belum diatur';
+      return `
       <tr>
         <td><strong>${escapeHtml(m.nama)}</strong></td>
-        <td>${escapeHtml(guruById.get(m.guruId) || '-')}</td>
+        <td>${escapeHtml(guruTeks)}</td>
         <td>
           <div class="table-actions">
             <button type="button" class="btn btn-secondary btn-sm btn-edit-mapel" data-id="${escapeHtml(m.id)}">Ubah</button>
@@ -1721,25 +1863,27 @@ export async function renderHalamanAkademik() {
           </div>
         </td>
       </tr>
-    `
-    )
+    `;
+    })
     .join('');
 
   const mapelCards = daftarMapel
-    .map(
-      (m) => `
+    .map((m) => {
+      const guruList = getGuruPengampuByMapel(m.nama).map((g) => g.nama || g.email);
+      const guruTeks = guruList.length > 0 ? guruList.join(', ') : 'Belum diatur';
+      return `
       <article class="student-card">
         <div>
           <h3 class="student-name">${escapeHtml(m.nama)}</h3>
-          <p class="student-meta">Guru: ${escapeHtml(guruById.get(m.guruId) || 'Belum diatur')}</p>
+          <p class="student-meta">Guru: ${escapeHtml(guruTeks)}</p>
         </div>
         <div class="button-pair">
           <button type="button" class="btn btn-secondary btn-sm btn-edit-mapel" data-id="${escapeHtml(m.id)}">Ubah</button>
           <button type="button" class="btn btn-danger-outline btn-sm btn-hapus-mapel" data-id="${escapeHtml(m.id)}">Hapus</button>
         </div>
       </article>
-    `
-    )
+    `;
+    })
     .join('');
 
   container.innerHTML = `
@@ -1764,7 +1908,7 @@ export async function renderHalamanAkademik() {
         <div class="panel-header-row">
           <div>
             <h2 class="section-subtitle">Daftar Kelas (${daftarKelas.length})</h2>
-            <p class="section-hint">Daftar kelas ini dipakai untuk memvalidasi unggahan Excel Data Siswa.</p>
+            <p class="section-hint">Saat mengunggah Excel siswa atau guru, kelas baru akan dibuat otomatis.</p>
           </div>
           <button type="button" id="btn-tambah-kelas" class="btn btn-primary btn-sm">
             + Tambah Kelas
@@ -1794,7 +1938,7 @@ export async function renderHalamanAkademik() {
         <div class="panel-header-row">
           <div>
             <h2 class="section-subtitle">Daftar Mata Pelajaran (${daftarMapel.length})</h2>
-            <p class="section-hint">Atur nama mata pelajaran dan guru pengampu untuk menu Nilai.</p>
+            <p class="section-hint">Satu mata pelajaran boleh diampu oleh lebih dari satu guru.</p>
           </div>
           <button type="button" id="btn-tambah-mapel" class="btn btn-primary btn-sm">
             + Tambah Mapel
@@ -2157,15 +2301,574 @@ function bukaFormAkun(akunEdit = null) {
   });
 }
 
+function bukaFormEditUndangan(inv) {
+  if (!isAdmin() || !inv) return;
+
+  const semuaKelas = getDaftarKelas();
+  const pilihanKelas = Array.from(
+    new Set([...semuaKelas, ...(inv.kelasDiampu || []), ...KELAS_AWAL])
+  ).sort((a, b) => a.localeCompare(b, 'id'));
+
+  const pilihanMapel = Array.from(
+    new Set([...daftarMapel.map((m) => m.nama).filter(Boolean), ...DAFTAR_MAPEL_STANDAR])
+  );
+
+  const kelasTerpilih = new Set(inv.kelasDiampu || []);
+  const mapelTerpilih = new Set(inv.mapelDiampu || []);
+  const mapelTambahan = (inv.mapelDiampu || []).filter((m) => !pilihanMapel.includes(m));
+
+  const checkboxKelasHtml = pilihanKelas
+    .map(
+      (k) => `
+      <label class="checkbox-option">
+        <input type="checkbox" name="inv-kelas-cb" value="${escapeHtml(k)}" ${
+        kelasTerpilih.has(k) ? 'checked' : ''
+      } />
+        <span>Kelas ${escapeHtml(k)}</span>
+      </label>
+    `
+    )
+    .join('');
+
+  const checkboxMapelHtml = pilihanMapel
+    .map(
+      (m) => `
+      <label class="checkbox-option">
+        <input type="checkbox" name="inv-mapel-cb" value="${escapeHtml(m)}" ${
+        mapelTerpilih.has(m) ? 'checked' : ''
+      } />
+        <span>${escapeHtml(m)}</span>
+      </label>
+    `
+    )
+    .join('');
+
+  const form = document.createElement('form');
+  form.className = 'email-form';
+  form.style.marginTop = '0';
+  form.innerHTML = `
+    <div class="form-group">
+      <label for="modal-inv-nama" class="form-label">Nama Lengkap Guru / Wali Kelas</label>
+      <input
+        type="text"
+        id="modal-inv-nama"
+        class="form-input"
+        maxlength="100"
+        required
+        value="${escapeHtml(inv.nama || '')}"
+      />
+    </div>
+    <div class="form-group">
+      <label for="modal-inv-email" class="form-label">Alamat Email Google</label>
+      <input
+        type="email"
+        id="modal-inv-email"
+        class="form-input"
+        readonly
+        value="${escapeHtml(inv.email || '')}"
+      />
+    </div>
+    <div class="form-group">
+      <label for="modal-inv-role" class="form-label">Peran</label>
+      <select id="modal-inv-role" class="form-input">
+        <option value="guru" ${inv.role === 'guru' ? 'selected' : ''}>
+          Guru (Input Nilai Mapel &amp; Absen Kelas)
+        </option>
+        <option value="wali_kelas" ${inv.role === 'wali_kelas' ? 'selected' : ''}>
+          Wali Kelas (Lihat Rekap Kelasnya)
+        </option>
+      </select>
+    </div>
+
+    <div id="wrap-inv-guru" class="email-form" style="margin-top:0">
+      <div class="form-group">
+        <span class="form-label">Kelas yang Diajar</span>
+        <div class="checkbox-grid">${checkboxKelasHtml}</div>
+        <input
+          type="text"
+          id="modal-inv-kelas-extra"
+          class="form-input"
+          placeholder="Kelas lain jika perlu (pisah koma, misal: 7C, 8C)"
+          style="margin-top:8px"
+        />
+      </div>
+      <div class="form-group">
+        <span class="form-label">Mata Pelajaran yang Diampu</span>
+        <div class="checkbox-grid">${checkboxMapelHtml}</div>
+        <input
+          type="text"
+          id="modal-inv-mapel-extra"
+          class="form-input"
+          placeholder="Mapel lain jika perlu (pisah koma)"
+          style="margin-top:8px"
+          value="${escapeHtml(mapelTambahan.join(', '))}"
+        />
+      </div>
+    </div>
+
+    <div id="wrap-inv-wali" class="form-group" hidden>
+      <label for="modal-inv-walikelas" class="form-label">Kelas Perwalian</label>
+      <input
+        type="text"
+        id="modal-inv-walikelas"
+        class="form-input"
+        placeholder="Contoh: 7A"
+        maxlength="20"
+        value="${escapeHtml(inv.waliKelas || '')}"
+      />
+    </div>
+
+    <div class="modal-footer">
+      <button type="button" id="btn-batal-inv" class="btn btn-secondary">Batal</button>
+      <button type="submit" id="btn-simpan-inv" class="btn btn-primary">Simpan Perubahan</button>
+    </div>
+  `;
+
+  const roleSelect = form.querySelector('#modal-inv-role');
+  const wrapGuru = form.querySelector('#wrap-inv-guru');
+  const wrapWali = form.querySelector('#wrap-inv-wali');
+
+  function perbaruiBagianPeran() {
+    const r = roleSelect.value;
+    wrapGuru.hidden = r !== 'guru';
+    wrapWali.hidden = r !== 'wali_kelas';
+  }
+  perbaruiBagianPeran();
+  roleSelect.addEventListener('change', perbaruiBagianPeran);
+  form.querySelector('#btn-batal-inv').addEventListener('click', tutupModal);
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const nama = form.querySelector('#modal-inv-nama').value.trim();
+    const role = roleSelect.value;
+
+    const checkedKelas = Array.from(form.querySelectorAll('input[name="inv-kelas-cb"]:checked')).map(
+      (cb) => cb.value
+    );
+    const extraKelas = pisahDaftarKoma(form.querySelector('#modal-inv-kelas-extra')?.value).map((k) =>
+      k.replace(/\s+/g, '').toUpperCase()
+    );
+    const kelasDiampu =
+      role === 'guru' ? Array.from(new Set([...checkedKelas, ...extraKelas])) : [];
+
+    const checkedMapel = Array.from(form.querySelectorAll('input[name="inv-mapel-cb"]:checked')).map(
+      (cb) => cb.value
+    );
+    const extraMapel = pisahDaftarKoma(form.querySelector('#modal-inv-mapel-extra')?.value);
+    const mapelDiampu =
+      role === 'guru' ? Array.from(new Set([...checkedMapel, ...extraMapel])) : [];
+
+    const waliKelas =
+      role === 'wali_kelas'
+        ? (form.querySelector('#modal-inv-walikelas')?.value || '')
+            .trim()
+            .replace(/\s+/g, '')
+            .toUpperCase()
+        : '';
+
+    if (!nama) {
+      tampilkanError('Nama wajib diisi.');
+      return;
+    }
+    if (role === 'guru') {
+      if (kelasDiampu.length === 0 || mapelDiampu.length === 0) {
+        tampilkanError('Untuk peran Guru, pilih minimal 1 kelas dan 1 mata pelajaran.');
+        return;
+      }
+      if (kelasDiampu.length > 20 || mapelDiampu.length > 20) {
+        tampilkanError('Maksimal 20 kelas dan 20 mata pelajaran per guru.');
+        return;
+      }
+      if (kelasDiampu.some((k) => !/^[a-zA-Z0-9_-]+$/.test(k) || k.length > 20)) {
+        tampilkanError('Nama kelas hanya boleh huruf/angka/-/_ maksimal 20 karakter.');
+        return;
+      }
+    }
+    if (role === 'wali_kelas') {
+      if (!waliKelas) {
+        tampilkanError('Untuk peran Wali Kelas, isi nama kelas perwalian (misal: 7A).');
+        return;
+      }
+      if (!/^[a-zA-Z0-9_-]+$/.test(waliKelas) || waliKelas.length > 20) {
+        tampilkanError('Nama kelas perwalian hanya boleh huruf/angka/-/_ maksimal 20 karakter.');
+        return;
+      }
+    }
+
+    const submitBtn = form.querySelector('#btn-simpan-inv');
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Menyimpan...';
+
+    const { db } = getFirebaseServices();
+    try {
+      // Buat kelas atau mapel baru otomatis bila admin mengetikkan nama baru
+      const kelasAdaSet = new Set(
+        daftarKelas.map((k) => String(k.nama || k.id || '').toUpperCase())
+      );
+      const mapelAdaSet = new Set(
+        daftarMapel.map((m) => String(m.nama || '').trim().toLowerCase())
+      );
+      const kelasTarget = role === 'guru' ? kelasDiampu : [waliKelas];
+      const kelasBaru = kelasTarget.filter((k) => k && !kelasAdaSet.has(k.toUpperCase()));
+      const mapelBaru =
+        role === 'guru'
+          ? mapelDiampu.filter((m) => m && !mapelAdaSet.has(m.toLowerCase()))
+          : [];
+
+      if (kelasBaru.length > 0 || mapelBaru.length > 0) {
+        const batchMaster = writeBatch(db);
+        kelasBaru.forEach((k) => {
+          batchMaster.set(doc(db, 'kelas', k), {
+            nama: k,
+            waliKelas: '',
+            tahunAjaran: '2026/2027',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          });
+        });
+        mapelBaru.forEach((m) => {
+          const mapelId = buatIdAman(m.toLowerCase()) || `mapel_${Date.now()}`;
+          batchMaster.set(doc(db, 'mapel', mapelId), {
+            nama: m,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          });
+        });
+        await batchMaster.commit();
+      }
+
+      await updateDoc(doc(db, 'undanganGuru', inv.id), {
+        nama,
+        role,
+        kelasDiampu,
+        mapelDiampu,
+        waliKelas,
+        updatedAt: serverTimestamp()
+      });
+
+      tutupModal();
+      tampilkanSukses(`Undangan untuk ${nama} berhasil diperbarui.`);
+      await Promise.all([muatDataKelasDanMapel(), muatDaftarAkun()]);
+    } catch (error) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Simpan Perubahan';
+      try {
+        handleFirestoreError(error, OperationType.UPDATE, `undanganGuru/${inv.id}`);
+      } catch (wrapped) {
+        tampilkanError(wrapped.friendlyMessage);
+      }
+    }
+  });
+
+  bukaModal({
+    title: 'Ubah Undangan Guru / Wali Kelas',
+    bodyElement: form
+  });
+}
+
+async function hapusUndanganGuru(inv) {
+  if (!isAdmin() || !inv) return;
+  const yakin = await konfirmasiAksi({
+    title: 'Hapus Undangan Guru?',
+    message: `Apakah Anda yakin ingin menghapus undangan untuk "${inv.nama}" (${inv.email})?`,
+    confirmLabel: 'Ya, Hapus',
+    danger: true
+  });
+  if (!yakin) return;
+
+  const { db } = getFirebaseServices();
+  try {
+    await deleteDoc(doc(db, 'undanganGuru', inv.id));
+    tampilkanSukses(`Undangan untuk ${inv.nama} berhasil dihapus.`);
+    await muatDaftarAkun();
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.DELETE, `undanganGuru/${inv.id}`);
+    } catch (wrapped) {
+      tampilkanError(wrapped.friendlyMessage);
+    }
+  }
+}
+
+function tutupPratinjauImportGuru() {
+  previewImportGuruState = null;
+  const panel = document.getElementById('guru-import-preview-panel');
+  if (panel) {
+    panel.hidden = true;
+    panel.innerHTML = '';
+  }
+}
+
+function renderPratinjauImportGuru() {
+  const panel = document.getElementById('guru-import-preview-panel');
+  if (!panel) return;
+
+  if (!previewImportGuruState) {
+    panel.hidden = true;
+    panel.innerHTML = '';
+    return;
+  }
+
+  const {
+    fileName,
+    allRows,
+    validRows,
+    invalidRows,
+    kelasBaruList = [],
+    mapelBaruList = []
+  } = previewImportGuruState;
+  panel.hidden = false;
+
+  const cardsHtml = allRows
+    .map((r) => {
+      const tugasText =
+        r.role === 'wali_kelas'
+          ? `Wali Kelas: ${r.waliKelas || '-'}`
+          : r.role === 'guru'
+          ? `Kelas: ${r.kelasDiampu.join(', ') || '-'} · Mapel: ${r.mapelDiampu.join(', ') || '-'}`
+          : '-';
+      return `
+      <article class="student-card ${r.valid ? '' : 'student-card--error'}">
+        <div>
+          <h3 class="student-name">
+            Baris ${r.barisKe}: ${escapeHtml(r.nama || '(Nama kosong)')}
+          </h3>
+          <p class="student-meta">
+            ${escapeHtml(r.email || '(Email kosong)')} · ${escapeHtml(r.peranTampil)}
+          </p>
+          <p class="student-meta">${escapeHtml(tugasText)}</p>
+          <p class="${r.valid ? 'ok-reason-text' : 'error-reason-text'}" style="margin:6px 0 0">
+            ${r.valid ? 'Siap disimpan (Menunggu login pertama)' : escapeHtml(r.alasanError)}
+          </p>
+        </div>
+      </article>
+    `;
+    })
+    .join('');
+
+  const rowsHtml = allRows
+    .map((r) => {
+      const tugasText =
+        r.role === 'wali_kelas'
+          ? `Wali Kelas ${r.waliKelas || '-'}`
+          : r.role === 'guru'
+          ? `Kelas: ${r.kelasDiampu.join(', ') || '-'} | Mapel: ${r.mapelDiampu.join(', ') || '-'}`
+          : '-';
+      return `
+      <tr class="${r.valid ? '' : 'row-error'}">
+        <td class="td-center num">${r.barisKe}</td>
+        <td><strong>${escapeHtml(r.nama || '-')}</strong><br><span style="color:var(--text-muted);font-size:13px">${escapeHtml(
+        r.email || '-'
+      )}</span></td>
+        <td>${escapeHtml(r.peranTampil)}</td>
+        <td>${escapeHtml(tugasText)}</td>
+        <td>
+          ${
+            r.valid
+              ? '<span class="ok-reason-text">Siap disimpan</span>'
+              : `<span class="error-reason-text">${escapeHtml(r.alasanError)}</span>`
+          }
+        </td>
+      </tr>
+    `;
+    })
+    .join('');
+
+  const infoBaruItems = [];
+  if (kelasBaruList.length > 0) {
+    infoBaruItems.push(
+      `<strong>Kelas baru yang akan dibuat:</strong> ${kelasBaruList
+        .map((k) => escapeHtml(k))
+        .join(', ')}`
+    );
+  }
+  if (mapelBaruList.length > 0) {
+    infoBaruItems.push(
+      `<strong>Mata pelajaran baru yang akan dibuat:</strong> ${mapelBaruList
+        .map((m) => escapeHtml(m))
+        .join(', ')}`
+    );
+  }
+  const infoBaruHtml =
+    infoBaruItems.length > 0
+      ? `<div class="alert-banner alert-banner--info" style="margin-bottom:12px;">${infoBaruItems.join(
+          '<br>'
+        )}</div>`
+      : '';
+
+  const infoMerah =
+    invalidRows.length > 0
+      ? `<p class="section-hint" style="margin:0 0 12px; color:#b91c1c;">
+          Baris berwarna merah memiliki data yang perlu diperbaiki dan <strong>tidak akan disimpan</strong>.
+        </p>`
+      : '';
+
+  panel.innerHTML = `
+    <div class="preview-header">
+      <div>
+        <h2 class="section-subtitle">Pratinjau Unggah Data Guru: ${escapeHtml(fileName)}</h2>
+        <p class="section-hint">Data valid akan disimpan sebagai undangan; guru cukup tekan "Masuk dengan Akun Google" saat login pertama.</p>
+      </div>
+      <div class="button-pair">
+        <button type="button" id="btn-batal-preview-guru" class="btn btn-secondary">
+          Batal
+        </button>
+        <button
+          type="button"
+          id="btn-simpan-preview-guru"
+          class="btn btn-primary"
+          ${validRows.length === 0 ? 'disabled' : ''}
+        >
+          Simpan (${validRows.length} Undangan Valid)
+        </button>
+      </div>
+    </div>
+
+    <div class="preview-summary-chips">
+      <span class="preview-stat">Total Baris: ${allRows.length}</span>
+      <span class="preview-stat preview-stat--ok">Valid: ${validRows.length}</span>
+      <span class="preview-stat preview-stat--err">Bermasalah (Merah): ${invalidRows.length}</span>
+    </div>
+
+    ${infoBaruHtml}
+    ${infoMerah}
+
+    <div class="card-list">${cardsHtml}</div>
+    <div class="desktop-table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th class="td-center">Baris</th>
+            <th>Nama &amp; Email</th>
+            <th>Peran</th>
+            <th>Kelas &amp; Mapel / Perwalian</th>
+            <th>Keterangan Pemeriksaan</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </div>
+  `;
+
+  panel
+    .querySelector('#btn-batal-preview-guru')
+    ?.addEventListener('click', tutupPratinjauImportGuru);
+  panel
+    .querySelector('#btn-simpan-preview-guru')
+    ?.addEventListener('click', simpanHasilImportGuruBatch);
+}
+
+async function simpanHasilImportGuruBatch() {
+  if (!isAdmin() || !previewImportGuruState || previewImportGuruState.validRows.length === 0) return;
+
+  const btn = document.getElementById('btn-simpan-preview-guru');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Menyimpan Data...';
+  }
+
+  const { db } = getFirebaseServices();
+  const { validRows, invalidRows, kelasBaruList = [], mapelBaruList = [] } = previewImportGuruState;
+  const skippedCount = invalidRows.length;
+
+  try {
+    const chunkSize = 500;
+
+    // 1. Buat kelas & mapel baru terlebih dahulu jika ada
+    const masterOps = [];
+    kelasBaruList.forEach((namaKelas) => {
+      masterOps.push({
+        ref: doc(db, 'kelas', namaKelas),
+        data: {
+          nama: namaKelas,
+          waliKelas: '',
+          tahunAjaran: '2026/2027',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        }
+      });
+    });
+    mapelBaruList.forEach((namaMapel) => {
+      const mapelId = buatIdAman(namaMapel.toLowerCase()) || `mapel_${Date.now()}`;
+      masterOps.push({
+        ref: doc(db, 'mapel', mapelId),
+        data: {
+          nama: namaMapel,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        }
+      });
+    });
+
+    for (let i = 0; i < masterOps.length; i += chunkSize) {
+      const chunk = masterOps.slice(i, i + chunkSize);
+      const batchMaster = writeBatch(db);
+      chunk.forEach((op) => batchMaster.set(op.ref, op.data));
+      await batchMaster.commit();
+    }
+
+    // 2. Simpan undanganGuru/{idEmail} per 500 data
+    for (let i = 0; i < validRows.length; i += chunkSize) {
+      const chunk = validRows.slice(i, i + chunkSize);
+      const batch = writeBatch(db);
+      chunk.forEach((row) => {
+        const idEmail = buatIdAman(row.email);
+        batch.set(doc(db, 'undanganGuru', idEmail), {
+          email: row.email,
+          nama: row.nama,
+          role: row.role,
+          kelasDiampu: row.kelasDiampu,
+          mapelDiampu: row.mapelDiampu,
+          waliKelas: row.waliKelas,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+      });
+      await batch.commit();
+    }
+
+    const tambahan = [];
+    if (kelasBaruList.length > 0) tambahan.push(`${kelasBaruList.length} kelas baru dibuat`);
+    if (mapelBaruList.length > 0) tambahan.push(`${mapelBaruList.length} mapel baru dibuat`);
+    const infoTambahan = tambahan.length > 0 ? ` (${tambahan.join(', ')})` : '';
+    const catatanLewat = skippedCount > 0 ? ` (${skippedCount} baris bermasalah dilewati.)` : '';
+
+    tampilkanSukses(
+      `${validRows.length} undangan guru berhasil disimpan${infoTambahan}.${catatanLewat}`
+    );
+    tutupPratinjauImportGuru();
+    await Promise.all([muatDataKelasDanMapel(), muatDaftarAkun()]);
+  } catch (error) {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = `Simpan (${validRows.length} Undangan Valid)`;
+    }
+    try {
+      handleFirestoreError(error, OperationType.WRITE, 'undanganGuru');
+    } catch (wrapped) {
+      tampilkanError(wrapped.friendlyMessage);
+    }
+  }
+}
+
 export async function muatDaftarAkun(render = true) {
   if (!isAdmin()) return;
   const { db } = getFirebaseServices();
   try {
-    const snap = await getDocs(collection(db, 'users'));
+    const [usersSnap, undanganSnap] = await Promise.all([
+      getDocs(collection(db, 'users')),
+      getDocs(collection(db, 'undanganGuru'))
+    ]);
     const list = [];
-    snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
+    usersSnap.forEach((d) => list.push({ id: d.id, ...d.data() }));
     list.sort((a, b) => String(a.nama || '').localeCompare(String(b.nama || ''), 'id'));
     daftarAkun = list;
+
+    const invites = [];
+    undanganSnap.forEach((d) => invites.push({ id: d.id, ...d.data() }));
+    invites.sort((a, b) => String(a.nama || '').localeCompare(String(b.nama || ''), 'id'));
+    daftarUndanganGuru = invites;
+
     akunSudahDimuat = true;
     if (render) renderDaftarAkun();
   } catch (error) {
@@ -2181,12 +2884,20 @@ function renderDaftarAkun() {
   const container = document.getElementById('akun-container');
   if (!container) return;
 
-  if (daftarAkun.length === 0) {
+  const registeredEmails = new Set(
+    daftarAkun.map((a) => String(a.email || '').trim().toLowerCase()).filter(Boolean)
+  );
+  const undanganMenunggu = daftarUndanganGuru.filter(
+    (inv) => !registeredEmails.has(String(inv.email || '').trim().toLowerCase())
+  );
+
+  if (daftarAkun.length === 0 && undanganMenunggu.length === 0) {
     container.innerHTML = `
       <div class="empty-state">
         <h2 class="empty-title">Belum Ada Akun Guru Terdaftar</h2>
         <p class="empty-desc">
-          Klik tombol "+ Tambah Akun Guru" di atas untuk membuatkan akun untuk guru atau wali kelas.
+          Klik "Unduh Template Guru" lalu "Unggah Data Guru" untuk mengundang banyak guru sekaligus,
+          atau tekan "+ Tambah Akun Guru".
         </p>
       </div>
     `;
@@ -2253,24 +2964,128 @@ function renderDaftarAkun() {
     )
     .join('');
 
-  container.innerHTML = `
-    <div class="card-list">${cardsHtml}</div>
-    <div class="desktop-table-wrap">
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th class="td-center">No</th>
-            <th>Nama &amp; Email</th>
-            <th>Peran</th>
-            <th>Penugasan Kelas &amp; Mapel</th>
-            <th>Status</th>
-            <th class="td-num">Tindakan</th>
-          </tr>
-        </thead>
-        <tbody>${rowsHtml}</tbody>
-      </table>
-    </div>
-  `;
+  const inviteCardsHtml = undanganMenunggu
+    .map(
+      (inv) => `
+      <article class="student-card">
+        <div>
+          <h3 class="student-name">${escapeHtml(inv.nama)}</h3>
+          <p class="student-meta">
+            ${escapeHtml(inv.email)} · ${escapeHtml(getPeranLabel(inv))}
+          </p>
+          <p class="student-meta">${escapeHtml(formatRingkasanTugas(inv))}</p>
+          <p style="margin:6px 0 0">
+            <span class="status-badge status-badge--info">Menunggu login pertama</span>
+          </p>
+        </div>
+        <div class="button-pair">
+          <button type="button" class="btn btn-secondary btn-sm btn-edit-undangan" data-id="${escapeHtml(
+            inv.id
+          )}">
+            Ubah
+          </button>
+          <button type="button" class="btn btn-danger-outline btn-sm btn-hapus-undangan" data-id="${escapeHtml(
+            inv.id
+          )}">
+            Hapus
+          </button>
+        </div>
+      </article>
+    `
+    )
+    .join('');
+
+  const inviteRowsHtml = undanganMenunggu
+    .map(
+      (inv, idx) => `
+      <tr>
+        <td class="td-center">${idx + 1}</td>
+        <td><strong>${escapeHtml(inv.nama)}</strong><br><span style="color:var(--text-muted);font-size:14px">${escapeHtml(
+        inv.email
+      )}</span></td>
+        <td>${escapeHtml(getPeranLabel(inv))}</td>
+        <td>${escapeHtml(formatRingkasanTugas(inv))}</td>
+        <td><span class="status-badge status-badge--info">Menunggu login pertama</span></td>
+        <td>
+          <div class="table-actions">
+            <button type="button" class="btn btn-secondary btn-sm btn-edit-undangan" data-id="${escapeHtml(
+              inv.id
+            )}">
+              Ubah
+            </button>
+            <button type="button" class="btn btn-danger-outline btn-sm btn-hapus-undangan" data-id="${escapeHtml(
+              inv.id
+            )}">
+              Hapus
+            </button>
+          </div>
+        </td>
+      </tr>
+    `
+    )
+    .join('');
+
+  const sectionAkunAktif =
+    daftarAkun.length > 0
+      ? `
+      <div class="panel akun-panel-block">
+        <div class="panel-header-row">
+          <div>
+            <h2 class="section-subtitle">Akun Aktif &amp; Terdaftar (${daftarAkun.length})</h2>
+            <p class="section-hint">Akun guru dan wali kelas yang sudah pernah masuk ke aplikasi.</p>
+          </div>
+        </div>
+        <div class="card-list">${cardsHtml}</div>
+        <div class="desktop-table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th class="td-center">No</th>
+                <th>Nama &amp; Email</th>
+                <th>Peran</th>
+                <th>Penugasan Kelas &amp; Mapel</th>
+                <th>Status</th>
+                <th class="td-num">Tindakan</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+      </div>
+    `
+      : '';
+
+  const sectionUndangan =
+    undanganMenunggu.length > 0
+      ? `
+      <div class="panel akun-panel-block">
+        <div class="panel-header-row">
+          <div>
+            <h2 class="section-subtitle">Undangan Guru (${undanganMenunggu.length})</h2>
+            <p class="section-hint">Guru di bawah ini cukup menekan "Masuk dengan Akun Google" memakai email terdaftar pada login pertama.</p>
+          </div>
+        </div>
+        <div class="card-list">${inviteCardsHtml}</div>
+        <div class="desktop-table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th class="td-center">No</th>
+                <th>Nama &amp; Email</th>
+                <th>Peran</th>
+                <th>Penugasan Kelas &amp; Mapel</th>
+                <th>Status</th>
+                <th class="td-num">Tindakan</th>
+              </tr>
+            </thead>
+            <tbody>${inviteRowsHtml}</tbody>
+          </table>
+        </div>
+      </div>
+    `
+      : '';
+
+  container.innerHTML = `${sectionUndangan}${sectionAkunAktif}`;
 
   container.querySelectorAll('.btn-edit-akun').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2290,6 +3105,20 @@ function renderDaftarAkun() {
       } catch (error) {
         tampilkanError(pesanRamahError(error));
       }
+    });
+  });
+
+  container.querySelectorAll('.btn-edit-undangan').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = undanganMenunggu.find((item) => item.id === btn.dataset.id);
+      if (target) bukaFormEditUndangan(target);
+    });
+  });
+
+  container.querySelectorAll('.btn-hapus-undangan').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = undanganMenunggu.find((item) => item.id === btn.dataset.id);
+      if (target) hapusUndanganGuru(target);
     });
   });
 }
@@ -2370,6 +3199,7 @@ async function cadangkanSemuaDataExcel() {
     { key: 'rekapAbsen', label: 'Rekap Absen Bulanan', state: 'wait', statusText: 'Menunggu' },
     { key: 'nilai', label: 'Nilai Siswa', state: 'wait', statusText: 'Menunggu' },
     { key: 'users', label: 'Akun Pengguna', state: 'wait', statusText: 'Menunggu' },
+    { key: 'undanganGuru', label: 'Undangan Guru', state: 'wait', statusText: 'Menunggu' },
     { key: 'pengaturan', label: 'Pengaturan Sekolah', state: 'wait', statusText: 'Menunggu' }
   ];
 
@@ -2383,6 +3213,7 @@ async function cadangkanSemuaDataExcel() {
   let rekapAbsenList = [];
   let nilaiList = [];
   let usersList = [];
+  let undanganGuruList = [];
   let bobot = { tugas: 60, asas: 40 };
   let kkm = 75;
 
@@ -2473,6 +3304,14 @@ async function cadangkanSemuaDataExcel() {
     });
 
     await bacaKoleksi(7, async () => {
+      const snap = await getDocs(collection(db, 'undanganGuru'));
+      snap.forEach((d) => undanganGuruList.push({ id: d.id, ...d.data() }));
+      undanganGuruList.sort((a, b) => String(a.nama || '').localeCompare(String(b.nama || ''), 'id'));
+      daftarUndanganGuru = undanganGuruList;
+      return `${undanganGuruList.length} data`;
+    });
+
+    await bacaKoleksi(8, async () => {
       const [bobotSnap, kkmSnap] = await Promise.all([
         getDoc(doc(db, 'pengaturan', 'bobotNilai')),
         getDoc(doc(db, 'pengaturan', 'kkm'))
@@ -2517,6 +3356,7 @@ async function cadangkanSemuaDataExcel() {
       rekapAbsenList,
       nilaiList,
       usersList,
+      undanganGuruList,
       bobot,
       kkm,
       tanggalHariIniStr: tanggalHariIni()
@@ -2595,7 +3435,7 @@ export function initHalamanSiswa() {
       tampilkanInfo('Sedang membaca dan memeriksa file Excel siswa...');
       const kelasValidList = daftarKelas.map((k) => k.nama || k.id).filter(Boolean);
       const existingNisSet = new Set(daftarSiswa.map((s) => s.id));
-      const { allRows, validRows, invalidRows } = await parseSiswaExcelFile(file, {
+      const { allRows, validRows, invalidRows, kelasBaruList } = await parseSiswaExcelFile(file, {
         kelasValidList,
         existingNisSet
       });
@@ -2604,9 +3444,72 @@ export function initHalamanSiswa() {
         fileName: file.name,
         allRows,
         validRows,
-        invalidRows
+        invalidRows,
+        kelasBaruList
       };
       renderPratinjauImport();
+    } catch (error) {
+      tampilkanError(pesanRamahError(error));
+    }
+  });
+
+  document.getElementById('btn-template-guru-excel')?.addEventListener('click', () => {
+    try {
+      downloadTemplateGuruExcel(
+        getDaftarKelas(),
+        daftarMapel.map((m) => m.nama).filter(Boolean)
+      );
+      tampilkanSukses('Template Excel guru berhasil diunduh. Silakan buka dan isi di Excel.');
+    } catch (err) {
+      tampilkanError(pesanRamahError(err));
+    }
+  });
+
+  const importGuruInput = document.getElementById('input-import-guru-excel');
+  importGuruInput?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    if (!isAdmin()) {
+      tampilkanError('Hanya Admin sekolah yang dapat mengunggah data guru.');
+      return;
+    }
+
+    try {
+      tampilkanInfo('Sedang membaca dan memeriksa file Excel guru...');
+      if (!akunSudahDimuat) {
+        await muatDaftarAkun(false);
+      }
+
+      const existingEmailsSet = new Set(
+        daftarAkun.map((a) => String(a.email || '').trim().toLowerCase()).filter(Boolean)
+      );
+      const existingInviteEmailsSet = new Set(
+        daftarUndanganGuru
+          .map((inv) => String(inv.email || '').trim().toLowerCase())
+          .filter((em) => em && !existingEmailsSet.has(em))
+      );
+      const kelasValidList = daftarKelas.map((k) => k.nama || k.id).filter(Boolean);
+      const mapelValidList = daftarMapel.map((m) => m.nama).filter(Boolean);
+
+      const { allRows, validRows, invalidRows, kelasBaruList, mapelBaruList } =
+        await parseGuruExcelFile(file, {
+          existingEmailsSet,
+          existingInviteEmailsSet,
+          kelasValidList,
+          mapelValidList
+        });
+
+      previewImportGuruState = {
+        fileName: file.name,
+        allRows,
+        validRows,
+        invalidRows,
+        kelasBaruList,
+        mapelBaruList
+      };
+      renderPratinjauImportGuru();
     } catch (error) {
       tampilkanError(pesanRamahError(error));
     }

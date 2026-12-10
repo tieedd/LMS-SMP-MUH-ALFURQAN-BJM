@@ -350,7 +350,7 @@ export function downloadTemplateSiswaExcel(daftarKelas = []) {
   const XLSX = pastikanSheetJS();
 
   const k1 = daftarKelas[0] || '7A';
-  const k2 = daftarKelas[1] || k1;
+  const k2 = daftarKelas[1] || '7B';
 
   const sheetData = [
     ['NIS', 'Nama', 'Kelas', 'JK'],
@@ -360,11 +360,24 @@ export function downloadTemplateSiswaExcel(daftarKelas = []) {
     ['2026004', 'Fatimah Azzahra', k2, 'P']
   ];
 
+  const petunjukData = [
+    ['Kolom', 'Aturan Pengisian', 'Contoh'],
+    ['NIS', 'Wajib diisi, unik (tidak boleh ganda), hanya huruf/angka/-/_ tanpa spasi/titik, maks. 30 karakter.', '2026001'],
+    ['Nama', 'Wajib diisi, nama lengkap siswa (maks. 100 karakter).', 'Ahmad Fauzi'],
+    ['Kelas', 'Wajib diisi. Spasi dirapikan otomatis (7 a -> 7A). Kelas yang belum ada akan dibuat otomatis saat disimpan.', '7A'],
+    ['JK', 'Wajib diisi huruf L (Laki-laki) atau P (Perempuan).', 'L'],
+    ['Catatan', 'Ukuran file maksimal 5 MB dengan format .xlsx, .xls, atau .csv.', '']
+  ];
+
   const ws = XLSX.utils.aoa_to_sheet(sheetData);
   ws['!cols'] = [{ wch: 16 }, { wch: 30 }, { wch: 10 }, { wch: 8 }];
 
+  const wsPetunjuk = XLSX.utils.aoa_to_sheet(petunjukData);
+  wsPetunjuk['!cols'] = [{ wch: 14 }, { wch: 76 }, { wch: 18 }];
+
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Data Siswa');
+  XLSX.utils.book_append_sheet(wb, wsPetunjuk, 'Petunjuk');
   tulisWorkbookAman(XLSX, wb, `Template_Data_Siswa_${bersihkanNamaFile(APP_SHORT_NAME)}.xlsx`);
 }
 
@@ -385,6 +398,13 @@ function normalisasiJk(raw) {
   if (teks === 'L' || teks === 'LAKI-LAKI' || teks === 'LAKILAKI' || teks === 'PRIA') return 'L';
   if (teks === 'P' || teks === 'PEREMPUAN' || teks === 'WANITA' || teks === 'W') return 'P';
   return '__INVALID__';
+}
+
+function normalisasiNamaKelas(raw) {
+  return String(raw ?? '')
+    .trim()
+    .replace(/\s+/g, '')
+    .toUpperCase();
 }
 
 export async function parseSiswaExcelFile(file, { kelasValidList = [], existingNisSet = new Set() } = {}) {
@@ -409,8 +429,8 @@ export async function parseSiswaExcelFile(file, { kelasValidList = [], existingN
 
   const kelasMap = new Map();
   kelasValidList.forEach((k) => {
-    const clean = String(k || '').trim();
-    if (clean) kelasMap.set(clean.toUpperCase(), clean);
+    const norm = normalisasiNamaKelas(k);
+    if (norm) kelasMap.set(norm, String(k).trim());
   });
 
   // Tahap 1: Baca setiap baris dan hitung kemunculan NIS untuk mendeteksi NIS ganda
@@ -424,9 +444,8 @@ export async function parseSiswaExcelFile(file, { kelasValidList = [], existingN
 
     const nis = String(rawNis ?? '').trim();
     const nama = String(rawNama ?? '').trim().slice(0, 100);
-    const kelasAsli = String(rawKelas ?? '').trim();
-    const kelasUpper = kelasAsli.toUpperCase();
-    const kelasCocok = kelasMap.get(kelasUpper) || '';
+    const kelasNorm = normalisasiNamaKelas(rawKelas);
+    const kelasCocok = kelasMap.get(kelasNorm) || '';
     const jk = normalisasiJk(rawJk);
 
     if (nis) {
@@ -438,18 +457,18 @@ export async function parseSiswaExcelFile(file, { kelasValidList = [], existingN
       barisKe,
       nis,
       nama,
-      kelas: kelasCocok || kelasAsli,
-      kelasUpper,
+      kelas: kelasCocok || kelasNorm,
+      kelasNorm,
+      kelasBaru: Boolean(kelasNorm && !kelasMap.has(kelasNorm)),
       jk,
       rawJk: String(rawJk ?? '').trim()
     };
   });
 
-  // Tahap 2: Validasi lengkap per baris
+  // Tahap 2: Validasi lengkap per baris (kelas baru otomatis dibuat, bukan error)
   const allRows = parsed.map((row) => {
     const masalah = [];
 
-    // 1. Kolom kosong
     if (!row.nis) {
       masalah.push('Kolom NIS kosong');
     } else {
@@ -465,12 +484,15 @@ export async function parseSiswaExcelFile(file, { kelasValidList = [], existingN
       masalah.push('Kolom Nama kosong');
     }
 
-    if (!row.kelas) {
+    if (!row.kelasNorm) {
       masalah.push('Kolom Kelas kosong');
-    } else if (kelasMap.size === 0) {
-      masalah.push('Daftar kelas di sekolah belum dibuat (buka menu Kelas & Mapel dahulu)');
-    } else if (!kelasMap.has(row.kelasUpper)) {
-      masalah.push(`Kelas "${row.kelas}" tidak dikenal (belum terdaftar di data Kelas)`);
+    } else {
+      if (!/^[a-zA-Z0-9_-]+$/.test(row.kelasNorm)) {
+        masalah.push(`Nama kelas "${row.kelasNorm}" hanya boleh huruf, angka, - atau _`);
+      }
+      if (row.kelasNorm.length > 20) {
+        masalah.push('Nama kelas terlalu panjang (maks. 20 karakter)');
+      }
     }
 
     if (!row.jk) {
@@ -479,7 +501,6 @@ export async function parseSiswaExcelFile(file, { kelasValidList = [], existingN
       masalah.push(`JK "${row.rawJk}" tidak valid (isi L atau P)`);
     }
 
-    // 2. NIS ganda (di dalam file maupun sudah ada di database)
     if (row.nis) {
       const barisSama = kemunculanNis.get(row.nis) || [];
       if (barisSama.length > 1) {
@@ -495,7 +516,8 @@ export async function parseSiswaExcelFile(file, { kelasValidList = [], existingN
       barisKe: row.barisKe,
       nis: row.nis,
       nama: row.nama,
-      kelas: kelasMap.get(row.kelasUpper) || row.kelas,
+      kelas: row.kelas,
+      kelasBaru: row.kelasBaru,
       jk: row.jk === '__INVALID__' ? row.rawJk : row.jk,
       valid: masalah.length === 0,
       alasanError: masalah.join('; ')
@@ -505,7 +527,18 @@ export async function parseSiswaExcelFile(file, { kelasValidList = [], existingN
   const validRows = allRows.filter((r) => r.valid);
   const invalidRows = allRows.filter((r) => !r.valid);
 
-  return { allRows, validRows, invalidRows };
+  // Hitung kelas baru yang akan dibuat otomatis dari baris yang valid
+  const kelasBaruCountMap = new Map();
+  validRows.forEach((r) => {
+    if (r.kelasBaru && r.kelas) {
+      kelasBaruCountMap.set(r.kelas, (kelasBaruCountMap.get(r.kelas) || 0) + 1);
+    }
+  });
+  const kelasBaruList = Array.from(kelasBaruCountMap.entries())
+    .map(([nama, jumlahSiswa]) => ({ nama, jumlahSiswa }))
+    .sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+
+  return { allRows, validRows, invalidRows, kelasBaruList };
 }
 
 export function downloadTemplateNilaiExcel({
@@ -664,6 +697,271 @@ export async function parseNilaiExcelFile(
   return { allRows, validRows, invalidRows };
 }
 
+export function downloadTemplateGuruExcel(daftarKelas = [], daftarMapel = []) {
+  const XLSX = pastikanSheetJS();
+
+  const k1 = daftarKelas[0] || '7A';
+  const k2 = daftarKelas[1] || '7B';
+  const m1 = daftarMapel[0] || 'Matematika';
+  const m2 = daftarMapel[1] || 'Informatika';
+
+  const sheetData = [
+    ['Nama', 'Email', 'Peran', 'Kelas Diampu', 'Mata Pelajaran', 'Kelas Perwalian'],
+    ['Ibu Siti Rahmawati, S.Pd', 'siti.rahmawati@gmail.com', 'Guru', `${k1}, ${k2}`, m1, ''],
+    ['Bapak Ahmad Hidayat, M.Pd', 'ahmad.hidayat@gmail.com', 'Guru', k1, `${m1}, ${m2}`, ''],
+    ['Ibu Nurul Aini, S.Pd', 'nurul.aini@gmail.com', 'Wali Kelas', '', '', k1]
+  ];
+
+  const petunjukData = [
+    ['Kolom', 'Aturan Pengisian', 'Contoh'],
+    ['Nama', 'Wajib diisi, nama lengkap guru atau wali kelas (maks. 100 karakter).', 'Ibu Siti Rahmawati, S.Pd'],
+    ['Email', 'Wajib diisi, alamat email Google aktif (Gmail/belajar.id) untuk login. Maks. 120 karakter, tidak boleh ganda.', 'siti.rahmawati@gmail.com'],
+    ['Peran', 'Isi "Guru" atau "Wali Kelas".', 'Guru'],
+    ['Kelas Diampu', 'Wajib untuk Guru. Pisahkan dengan koma (maks. 20 kelas). Kelas baru dibuat otomatis. Kosongkan untuk Wali Kelas.', '7A, 7B, 8A'],
+    ['Mata Pelajaran', 'Wajib untuk Guru. Pisahkan dengan koma (maks. 20 mapel). Mapel baru dibuat otomatis. Kosongkan untuk Wali Kelas.', 'Matematika, Informatika'],
+    ['Kelas Perwalian', 'Wajib untuk Wali Kelas (1 nama kelas). Kelas baru dibuat otomatis. Kosongkan untuk Guru.', '7A'],
+    ['Catatan', 'Tidak ada kata sandi di file Excel. Guru cukup tekan "Masuk dengan Akun Google" saat login pertama. Maks. 200 baris & 5 MB.', '']
+  ];
+
+  const ws = XLSX.utils.aoa_to_sheet(sheetData);
+  ws['!cols'] = [{ wch: 28 }, { wch: 28 }, { wch: 13 }, { wch: 18 }, { wch: 26 }, { wch: 16 }];
+
+  const wsPetunjuk = XLSX.utils.aoa_to_sheet(petunjukData);
+  wsPetunjuk['!cols'] = [{ wch: 18 }, { wch: 82 }, { wch: 26 }];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Data Guru');
+  XLSX.utils.book_append_sheet(wb, wsPetunjuk, 'Petunjuk');
+  const fileName = `Template_Data_Guru_${bersihkanNamaFile(APP_SHORT_NAME)}.xlsx`;
+  tulisWorkbookAman(XLSX, wb, fileName);
+  return fileName;
+}
+
+function normalisasiPeranGuruExcel(raw) {
+  const teks = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+  if (!teks) return '';
+  if (teks === 'guru' || teks === 'guru mapel' || teks === 'guru mata pelajaran') return 'guru';
+  if (teks === 'wali kelas' || teks === 'walikelas' || teks === 'wali_kelas') return 'wali_kelas';
+  return '__INVALID__';
+}
+
+export async function parseGuruExcelFile(
+  file,
+  {
+    existingEmailsSet = new Set(),
+    existingInviteEmailsSet = new Set(),
+    kelasValidList = [],
+    mapelValidList = []
+  } = {}
+) {
+  const XLSX = pastikanSheetJS();
+  validasiFileExcel(file);
+  const buffer = await file.arrayBuffer();
+  const workbook = bacaWorkbookAman(XLSX, buffer);
+
+  const firstSheetName = workbook.SheetNames[0];
+  if (!firstSheetName) {
+    throw buatErrorRamah(
+      'File Excel terlihat kosong. Pastikan ada lembar kerja berisi daftar guru.'
+    );
+  }
+
+  const sheet = workbook.Sheets[firstSheetName];
+  const rawRowsAll = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+  const rawRows = rawRowsAll
+    .map((raw, idx) => ({ raw, barisKe: idx + 2 }))
+    .filter(({ raw }) => Object.values(raw).some((v) => String(v ?? '').trim() !== ''));
+
+  if (!rawRows.length) {
+    throw buatErrorRamah('Tidak ada baris data guru yang ditemukan di dalam file Excel.');
+  }
+  if (rawRows.length > 200) {
+    throw buatErrorRamah(
+      `Jumlah baris terlalu banyak (${rawRows.length} baris). Maksimal 200 data guru per unggahan.`
+    );
+  }
+
+  const kelasMap = new Map();
+  kelasValidList.forEach((k) => {
+    const norm = normalisasiNamaKelas(k);
+    if (norm) kelasMap.set(norm, String(k).trim());
+  });
+
+  const mapelMap = new Map();
+  mapelValidList.forEach((m) => {
+    const clean = String(m || '').trim();
+    if (clean) mapelMap.set(clean.toLowerCase(), clean);
+  });
+
+  const kemunculanEmail = new Map();
+  const parsed = rawRows.map(({ raw, barisKe }) => {
+    const rawNama = cariKolom(raw, ['nama', 'namaguru', 'namalengkap']);
+    const rawEmail = cariKolom(raw, ['email', 'alamatemail', 'emailgoogle']);
+    const rawPeran = cariKolom(raw, ['peran', 'role', 'jabatan']);
+    const rawKelas = cariKolom(raw, ['kelasdiampu', 'kelasdiajar', 'kelas']);
+    const rawMapel = cariKolom(raw, ['matapelajaran', 'mapel', 'mapeldiampu']);
+    const rawWali = cariKolom(raw, ['kelasperwalian', 'walikelas', 'perwalian']);
+
+    const nama = String(rawNama ?? '').trim().slice(0, 100);
+    const email = String(rawEmail ?? '').trim().toLowerCase();
+    const role = normalisasiPeranGuruExcel(rawPeran);
+
+    const kelasTokens = String(rawKelas ?? '')
+      .split(',')
+      .map((s) => normalisasiNamaKelas(s))
+      .filter(Boolean);
+    const kelasDiampu = Array.from(new Set(kelasTokens)).map((k) => kelasMap.get(k) || k);
+
+    const mapelTokens = String(rawMapel ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const mapelUnikMap = new Map();
+    mapelTokens.forEach((m) => {
+      const key = m.toLowerCase();
+      if (!mapelUnikMap.has(key)) {
+        mapelUnikMap.set(key, mapelMap.get(key) || m);
+      }
+    });
+    const mapelDiampu = Array.from(mapelUnikMap.values());
+
+    const waliNorm = normalisasiNamaKelas(rawWali);
+    const waliKelas = kelasMap.get(waliNorm) || waliNorm;
+
+    if (email) {
+      if (!kemunculanEmail.has(email)) kemunculanEmail.set(email, []);
+      kemunculanEmail.get(email).push(barisKe);
+    }
+
+    return {
+      barisKe,
+      nama,
+      email,
+      role,
+      rawPeran: String(rawPeran ?? '').trim(),
+      kelasDiampu,
+      mapelDiampu,
+      waliKelas
+    };
+  });
+
+  const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+  const allRows = parsed.map((row) => {
+    const masalah = [];
+
+    if (!row.nama) {
+      masalah.push('Kolom Nama kosong');
+    }
+
+    if (!row.email) {
+      masalah.push('Kolom Email kosong');
+    } else {
+      if (!EMAIL_RE.test(row.email)) {
+        masalah.push(`Format email "${row.email}" tidak valid`);
+      }
+      if (row.email.length > 120) {
+        masalah.push('Email terlalu panjang (maks. 120 karakter)');
+      }
+      const dups = kemunculanEmail.get(row.email) || [];
+      if (dups.length > 1) {
+        const lain = dups.filter((b) => b !== row.barisKe);
+        masalah.push(`Email ganda di file Excel (sama dengan baris ${lain.join(', ')})`);
+      }
+      if (existingEmailsSet.has(row.email)) {
+        masalah.push('Email sudah terdaftar sebagai akun di aplikasi');
+      }
+      if (existingInviteEmailsSet.has(row.email)) {
+        masalah.push('Email sudah ada di daftar undangan (Menunggu login pertama)');
+      }
+    }
+
+    if (!row.role) {
+      masalah.push('Kolom Peran kosong (isi "Guru" atau "Wali Kelas")');
+    } else if (row.role === '__INVALID__') {
+      masalah.push(`Peran "${row.rawPeran}" tidak dikenal (isi "Guru" atau "Wali Kelas")`);
+    }
+
+    if (row.role === 'guru') {
+      if (row.kelasDiampu.length === 0) {
+        masalah.push('Kolom Kelas Diampu wajib diisi untuk peran Guru');
+      } else if (row.kelasDiampu.length > 20) {
+        masalah.push('Kelas Diampu maksimal 20 kelas per guru');
+      } else {
+        const kelasSalah = row.kelasDiampu.find(
+          (k) => !/^[a-zA-Z0-9_-]+$/.test(k) || k.length > 20
+        );
+        if (kelasSalah) {
+          masalah.push(`Nama kelas "${kelasSalah}" hanya boleh huruf/angka/-/_ maks. 20 karakter`);
+        }
+      }
+
+      if (row.mapelDiampu.length === 0) {
+        masalah.push('Kolom Mata Pelajaran wajib diisi untuk peran Guru');
+      } else if (row.mapelDiampu.length > 20) {
+        masalah.push('Mata Pelajaran maksimal 20 mapel per guru');
+      } else {
+        const mapelSalah = row.mapelDiampu.find((m) => m.length > 60);
+        if (mapelSalah) {
+          masalah.push(`Nama mapel "${mapelSalah}" terlalu panjang (maks. 60 karakter)`);
+        }
+      }
+    } else if (row.role === 'wali_kelas') {
+      if (!row.waliKelas) {
+        masalah.push('Kolom Kelas Perwalian wajib diisi untuk peran Wali Kelas');
+      } else if (!/^[a-zA-Z0-9_-]+$/.test(row.waliKelas) || row.waliKelas.length > 20) {
+        masalah.push(
+          `Kelas Perwalian "${row.waliKelas}" hanya boleh huruf/angka/-/_ maks. 20 karakter`
+        );
+      }
+    }
+
+    return {
+      barisKe: row.barisKe,
+      nama: row.nama,
+      email: row.email,
+      role: row.role === '__INVALID__' ? '' : row.role,
+      peranTampil:
+        row.role === 'wali_kelas' ? 'Wali Kelas' : row.role === 'guru' ? 'Guru' : row.rawPeran || '-',
+      kelasDiampu: row.role === 'guru' ? row.kelasDiampu : [],
+      mapelDiampu: row.role === 'guru' ? row.mapelDiampu : [],
+      waliKelas: row.role === 'wali_kelas' ? row.waliKelas : '',
+      valid: masalah.length === 0,
+      alasanError: masalah.join('; ')
+    };
+  });
+
+  const validRows = allRows.filter((r) => r.valid);
+  const invalidRows = allRows.filter((r) => !r.valid);
+
+  // Hitung kelas dan mapel baru yang akan dibuat otomatis dari baris valid
+  const kelasBaruSet = new Set();
+  const mapelBaruMap = new Map();
+  validRows.forEach((r) => {
+    if (r.role === 'guru') {
+      r.kelasDiampu.forEach((k) => {
+        if (!kelasMap.has(normalisasiNamaKelas(k))) kelasBaruSet.add(k);
+      });
+      r.mapelDiampu.forEach((m) => {
+        const key = m.toLowerCase();
+        if (!mapelMap.has(key) && !mapelBaruMap.has(key)) {
+          mapelBaruMap.set(key, m);
+        }
+      });
+    } else if (r.role === 'wali_kelas' && r.waliKelas) {
+      if (!kelasMap.has(normalisasiNamaKelas(r.waliKelas))) kelasBaruSet.add(r.waliKelas);
+    }
+  });
+
+  const kelasBaruList = Array.from(kelasBaruSet).sort((a, b) => a.localeCompare(b, 'id'));
+  const mapelBaruList = Array.from(mapelBaruMap.values()).sort((a, b) => a.localeCompare(b, 'id'));
+
+  return { allRows, validRows, invalidRows, kelasBaruList, mapelBaruList };
+}
+
 export function exportBackupSemuaDataExcel({
   siswaList = [],
   kelasList = [],
@@ -672,6 +970,7 @@ export function exportBackupSemuaDataExcel({
   rekapAbsenList = [],
   nilaiList = [],
   usersList = [],
+  undanganGuruList = [],
   bobot = { tugas: 60, asas: 40 },
   kkm = 75,
   tanggalHariIniStr = ''
@@ -701,12 +1000,31 @@ export function exportBackupSemuaDataExcel({
     kelasList.map((k) => [k.nama || k.id, k.waliKelas || '', k.tahunAjaran || ''])
   );
 
-  // 3. Mata Pelajaran
-  const guruMap = new Map(usersList.map((u) => [u.uid || u.id, u.nama || u.email || '']));
+  // 3. Mata Pelajaran (guru pengampu diturunkan dari usersList.mapelDiampu)
+  const guruPerMapel = new Map();
+  usersList.forEach((u) => {
+    if (u.role !== 'guru' || u.aktif === false) return;
+    const daftar = Array.isArray(u.mapelDiampu) ? u.mapelDiampu : [];
+    const label = u.nama || u.email || '';
+    if (!label) return;
+    daftar.forEach((namaMapel) => {
+      const key = String(namaMapel || '').trim();
+      if (!key) return;
+      if (!guruPerMapel.has(key)) guruPerMapel.set(key, []);
+      guruPerMapel.get(key).push(label);
+    });
+  });
+
   tambahSheet(
     'Mata Pelajaran',
     ['ID Mapel', 'Nama Mata Pelajaran', 'Guru Pengampu'],
-    mapelList.map((m) => [m.id, m.nama || '', guruMap.get(m.guruId) || m.guruId || ''])
+    mapelList.map((m) => {
+      const nama = m.nama || '';
+      const gurus = Array.from(new Set(guruPerMapel.get(nama) || [])).sort((a, b) =>
+        a.localeCompare(b, 'id')
+      );
+      return [m.id, nama, gurus.join(', ')];
+    })
   );
 
   // 4. Absensi Harian
@@ -785,7 +1103,22 @@ export function exportBackupSemuaDataExcel({
     ])
   );
 
-  // 8. Pengaturan
+  // 8. Undangan Guru
+  tambahSheet(
+    'Undangan Guru',
+    ['Nama', 'Email', 'Peran', 'Kelas Diampu', 'Mata Pelajaran', 'Kelas Perwalian', 'Status'],
+    undanganGuruList.map((inv) => [
+      inv.nama || '',
+      inv.email || '',
+      inv.role || '',
+      Array.isArray(inv.kelasDiampu) ? inv.kelasDiampu.join(', ') : '',
+      Array.isArray(inv.mapelDiampu) ? inv.mapelDiampu.join(', ') : '',
+      inv.waliKelas || '',
+      'Menunggu login pertama'
+    ])
+  );
+
+  // 9. Pengaturan
   tambahSheet('Pengaturan', ['Pengaturan', 'Nilai'], [
     ['Nama Aplikasi', APP_NAME],
     ['Nama Sekolah', SEKOLAH],

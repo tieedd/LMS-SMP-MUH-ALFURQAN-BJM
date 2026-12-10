@@ -13,7 +13,7 @@ import {
   setDoc,
   serverTimestamp
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
-import { initFirebase, getFirebaseServices, pesanRamahError } from './firebase.js';
+import { initFirebase, getFirebaseServices, pesanRamahError, buatIdAman } from './firebase.js';
 import { APP_NAME, APP_SHORT_NAME, SEKOLAH } from './config.js';
 import {
   initNavigasi,
@@ -176,6 +176,38 @@ async function muatAtauSiapkanProfil(user) {
     };
     await setDoc(userRef, adminProfile);
     return adminProfile;
+  }
+
+  // Undangan Guru/Wali Kelas dari impor Excel: otomatis buat users/{uid} saat login pertama
+  if (user.emailVerified && user.email) {
+    const emailLower = user.email.trim().toLowerCase();
+    const idEmail = buatIdAman(emailLower);
+    if (idEmail) {
+      try {
+        const inviteSnap = await getDoc(doc(db, 'undanganGuru', idEmail));
+        if (inviteSnap.exists()) {
+          const inv = inviteSnap.data() || {};
+          if (String(inv.email || '').toLowerCase() === emailLower) {
+            const invitedProfile = {
+              uid: user.uid,
+              nama: inv.nama,
+              email: inv.email,
+              role: inv.role,
+              kelasDiampu: Array.isArray(inv.kelasDiampu) ? [...inv.kelasDiampu] : [],
+              mapelDiampu: Array.isArray(inv.mapelDiampu) ? [...inv.mapelDiampu] : [],
+              waliKelas: typeof inv.waliKelas === 'string' ? inv.waliKelas : '',
+              aktif: true,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp()
+            };
+            await setDoc(userRef, invitedProfile);
+            return invitedProfile;
+          }
+        }
+      } catch {
+        // Jika gagal membaca undangan, lanjutkan ke pesan akun belum didaftarkan
+      }
+    }
   }
 
   return null;

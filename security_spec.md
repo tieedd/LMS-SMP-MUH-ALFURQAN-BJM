@@ -1,13 +1,14 @@
 # Security Specification — LMS SMP MUHAMMADIYAH AL FURQAN
 
 ## 1. Data Invariants
-1. `admins/{uid}` & `users/{userId}`: Admin status is determined strictly by an existing `admins/{uid}` document or an active `users/{uid}` profile with `role == 'admin'` (never by hardcoded emails). Only verified `admin` users can create, update, or delete role profiles (`admin`, `guru`, `wali_kelas`); non-admins can only read their own profile.
-2. `kelas/{kelasId}` & `mapel/{mapelId}`: Managed strictly by `admin`. Teachers and homeroom teachers may only read classes/subjects scoped to their role.
-3. `siswa/{nis}`: Document ID equals valid `nis` (`^[a-zA-Z0-9_-]+$`), stores `nama`, `kelas` (must reference an existing `kelas/{kelas}`), and `jk` (`'L' | 'P'`). Managed strictly by `admin`; read-only for assigned `guru` and `wali_kelas`.
-4. `absensi/{kelasId_tanggal}`: Document ID must equal `incoming().kelas + '_' + incoming().tanggal`; stores `tanggal`, `kelas`, and `records` map (`<= 100` entries). Writable by `admin` or active `guru` for `kelas in myProfile().kelasDiampu`; read-only for `wali_kelas`.
-5. `nilai/{nis_mapel_semester}`: Stores `nis` (must match `siswa/{nis}` in `kelas`), `kelas`, `mapel`, `semester` (`Ganjil` | `Genap`), numeric `tugas`, `asas`, `akhir` (`0..100` or null for component scores). Writable by `admin` or active `guru` for matching `kelasDiampu` and `mapelDiampu`.
-6. `rekapAbsen/{kelasId_bulan}`: Document ID must equal `incoming().kelas + '_' + incoming().bulan`; stores monthly `ringkasan` H/S/I/A summary writable by `admin` or `guru` for `kelasDiampu`, readable by `wali_kelas` for `waliKelas`.
-7. `pengaturan/{bobotNilai|kkm}`: Readable by active verified staff; writable strictly by `admin` with bounded numeric values (`bobotNilai` `tugas + asas` sums to 100, `kkm` between 0 and 100).
+1. `admins/{uid}` & `users/{userId}`: Admin status is determined strictly by an existing `admins/{uid}` document or an active `users/{uid}` profile with `role == 'admin'` (never by hardcoded emails). Verified `admin` users can create, update, or delete role profiles (`admin`, `guru`, `wali_kelas`); an invited verified user may self-create only their own `users/{uid}` if `undanganGuru/{idEmail}` exists and all profile fields match the invitation verbatim (`aktif == true`); non-admins can only read their own profile.
+2. `undanganGuru/{idEmail}`: Pre-registered teacher/homeroom invitations keyed by deterministic safe ID of lowercase email (`inviteIdForEmail(email)`). Full CRUD strictly by `admin`; verified users may `get` only the invitation matching their own `request.auth.token.email`.
+3. `kelas/{kelasId}` & `mapel/{mapelId}`: Managed strictly by `admin`. New `mapel` docs omit `guruId` (kept optional only for legacy docs); teacher access to `mapel` is determined solely by `users/{uid}.mapelDiampu`.
+4. `siswa/{nis}`: Document ID equals valid `nis` (`^[a-zA-Z0-9_-]+$`), stores `nama`, `kelas` (must reference an existing `kelas/{kelas}`), and `jk` (`'L' | 'P'`). Managed strictly by `admin`; read-only for assigned `guru` and `wali_kelas`.
+5. `absensi/{kelasId_tanggal}`: Document ID must equal `incoming().kelas + '_' + incoming().tanggal`; stores `tanggal`, `kelas`, and `records` map (`<= 100` entries). Writable by `admin` or active `guru` for `kelas in myProfile().kelasDiampu`; read-only for `wali_kelas`.
+6. `nilai/{nis_mapel_semester}`: Stores `nis` (must match `siswa/{nis}` in `kelas`), `kelas`, `mapel`, `semester` (`Ganjil` | `Genap`), numeric `tugas`, `asas`, `akhir` (`0..100` or null for component scores). Writable by `admin` or active `guru` for matching `kelasDiampu` and `mapelDiampu`.
+7. `rekapAbsen/{kelasId_bulan}`: Document ID must equal `incoming().kelas + '_' + incoming().bulan`; stores monthly `ringkasan` H/S/I/A summary writable by `admin` or `guru` for `kelasDiampu`, readable by `wali_kelas` for `waliKelas`.
+8. `pengaturan/{bobotNilai|kkm}`: Readable by active verified staff; writable strictly by `admin` with bounded numeric values (`bobotNilai` `tugas + asas` sums to 100, `kkm` between 0 and 100).
 
 ## 2. Adversarial Test Payloads ("Dirty Dozen")
 1. Unauthenticated read/list on `/siswa`, `/kelas`, `/absensi`, `/nilai`, or `/rekapAbsen`.

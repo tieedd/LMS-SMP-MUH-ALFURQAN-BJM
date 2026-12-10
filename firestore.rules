@@ -75,6 +75,17 @@ service cloud.firestore {
         (arr.size() == 0 || (arr[0] is string && arr[0].size() >= 1 && arr[0].size() <= maxItemLen));
     }
 
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() >= 3 &&
+        email.size() <= 120 &&
+        email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+    }
+
+    function inviteIdForEmail(email) {
+      return email.lower().replace('[^a-z0-9_\\-]', '_');
+    }
+
     function isValidScoreOrNull(val) {
       return val == null || ((val is int || val is float) && val >= 0 && val <= 100);
     }
@@ -95,6 +106,35 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidUndanganGuru(data) {
+      return data.keys().hasAll(['email', 'nama', 'role', 'kelasDiampu', 'mapelDiampu', 'waliKelas', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['email', 'nama', 'role', 'kelasDiampu', 'mapelDiampu', 'waliKelas', 'createdAt', 'updatedAt']) &&
+        isValidEmail(data.email) &&
+        data.email == data.email.lower() &&
+        data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 100 &&
+        data.role is string && data.role in ['guru', 'wali_kelas'] &&
+        isValidStringList(data.kelasDiampu, 20, 20) &&
+        isValidStringList(data.mapelDiampu, 20, 60) &&
+        data.waliKelas is string && data.waliKelas.size() <= 20 &&
+        (
+          (data.role == 'guru' && data.kelasDiampu.size() >= 1 && data.mapelDiampu.size() >= 1) ||
+          (data.role == 'wali_kelas' && data.waliKelas.size() >= 1 && isValidId(data.waliKelas))
+        ) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function matchesUndanganGuru(data, invite) {
+      return data.nama == invite.nama &&
+        data.email == invite.email &&
+        data.role == invite.role &&
+        data.kelasDiampu == invite.kelasDiampu &&
+        data.mapelDiampu == invite.mapelDiampu &&
+        data.waliKelas == invite.waliKelas &&
+        data.aktif == true &&
+        invite.email == request.auth.token.email.lower();
+    }
+
     function isValidKelas(data) {
       return data.keys().hasAll(['nama', 'waliKelas', 'tahunAjaran', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['nama', 'waliKelas', 'tahunAjaran', 'createdAt', 'updatedAt']) &&
@@ -106,10 +146,10 @@ service cloud.firestore {
     }
 
     function isValidMapel(data) {
-      return data.keys().hasAll(['nama', 'guruId', 'createdAt', 'updatedAt']) &&
+      return data.keys().hasAll(['nama', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['nama', 'guruId', 'createdAt', 'updatedAt']) &&
         data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 60 &&
-        data.guruId is string && data.guruId.size() <= 128 &&
+        (!('guruId' in data) || (data.guruId is string && data.guruId.size() <= 128)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -189,9 +229,19 @@ service cloud.firestore {
       allow create: if isVerifiedUser() &&
         isValidId(userId) &&
         isValidUser(incoming(), userId) &&
-        isAdmin() &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            userId == request.auth.uid &&
+            request.auth.token.email != null &&
+            exists(/databases/$(database)/documents/undanganGuru/$(inviteIdForEmail(request.auth.token.email))) &&
+            matchesUndanganGuru(
+              incoming(),
+              get(/databases/$(database)/documents/undanganGuru/$(inviteIdForEmail(request.auth.token.email))).data
+            )
+          )
+        );
       allow update: if isVerifiedUser() &&
         isValidId(userId) &&
         isValidUser(incoming(), userId) &&
@@ -200,6 +250,35 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(userId) && userId != request.auth.uid;
+    }
+
+    // Undangan Guru & Wali Kelas (Impor Excel): undanganGuru/{idEmail}
+    match /undanganGuru/{idEmail} {
+      allow get: if isAdmin() || (
+        isVerifiedUser() &&
+        isValidId(idEmail) &&
+        request.auth.token.email != null &&
+        idEmail == inviteIdForEmail(request.auth.token.email) &&
+        (
+          !exists(/databases/$(database)/documents/undanganGuru/$(idEmail)) ||
+          resource.data.email == request.auth.token.email.lower()
+        )
+      );
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(idEmail) &&
+        isValidUndanganGuru(incoming()) &&
+        idEmail == inviteIdForEmail(incoming().email) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(idEmail) &&
+        isValidUndanganGuru(incoming()) &&
+        incoming().email == existing().email &&
+        idEmail == inviteIdForEmail(incoming().email) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(idEmail);
     }
 
     // Master Kelas: kelas/{id}
@@ -234,23 +313,24 @@ service cloud.firestore {
     match /mapel/{mapelId} {
       allow get: if isVerifiedUser() && isValidId(mapelId) && (
         isAdmin() ||
-        (isGuru() && (resource.data.guruId == request.auth.uid || resource.data.nama in myProfile().mapelDiampu)) ||
+        (isGuru() && resource.data.nama in myProfile().mapelDiampu) ||
         isWaliKelas()
       );
       allow list: if isVerifiedUser() && (
         isAdmin() ||
-        (isGuru() && (resource.data.guruId == request.auth.uid || resource.data.nama in myProfile().mapelDiampu)) ||
+        (isGuru() && resource.data.nama in myProfile().mapelDiampu) ||
         isWaliKelas()
       );
       allow create: if isAdmin() &&
         isValidId(mapelId) &&
         isValidMapel(incoming()) &&
+        !('guruId' in incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isAdmin() &&
         isValidId(mapelId) &&
         isValidMapel(incoming()) &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['nama', 'guruId', 'updatedAt']) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['nama', 'updatedAt']) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(mapelId);

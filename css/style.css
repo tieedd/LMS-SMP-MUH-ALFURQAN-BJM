@@ -2070,6 +2070,30 @@ a:focus-visible {
   border: 1px solid var(--border-color);
 }
 
+.status-badge--info {
+  background-color: #eaf3fb;
+  color: #16558f;
+  border: 1px solid #b6d6f2;
+}
+
+.checkbox-list-scroll {
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-subtle);
+  margin-top: 8px;
+}
+
+.checkbox-list-scroll .checkbox-grid {
+  grid-template-columns: 1fr;
+}
+
+.akun-panel-block + .akun-panel-block {
+  margin-top: 20px;
+}
+
 .rank-badge {
   display: inline-flex;
   align-items: center;

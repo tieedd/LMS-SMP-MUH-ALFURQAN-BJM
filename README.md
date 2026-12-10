@@ -15,8 +15,10 @@ Fitur utama:
   - **Guru (`guru`)**: Mencatat absen kelas yang diajar dan menginput atau mengimpor nilai mata pelajaran yang diampu.
   - **Wali Kelas (`wali_kelas`)**: Memantau rekap absen dan rekap nilai untuk kelas perwaliannya.
 - **4 Menu Utama + Panduan Guru**: Hanya **Absen**, **Nilai**, **Rekap**, dan **Data** (**Data Sekolah** untuk Admin, atau **Data Siswa** untuk Guru/Wali Kelas), ditambah halaman **Panduan Guru** 5 langkah bergambar.
+- **Satu Mapel Multi-Guru**: Pada menu **Data Sekolah > Kelas & Mapel**, satu mata pelajaran dapat diampu oleh beberapa guru sekaligus dengan daftar centang yang dapat dicari (sinkron otomatis ke `users/{uid}.mapelDiampu`).
 - **Responsif HP & PC**: Menu bawah dan tampilan kartu di layar HP; menu samping dan tampilan tabel di layar PC.
-- **Impor & Ekspor Excel (SheetJS)**: Unduh template siswa & nilai, pratinjau unggahan Excel dengan penanda merah untuk baris bermasalah (batas ukuran file 5 MB, format `.xlsx`, `.xls`, `.csv`), serta ekspor rekap Excel rapi dan siap cetak.
+- **Impor & Ekspor Excel (SheetJS)**: Unduh template siswa, guru, dan nilai; pratinjau unggahan Excel dengan penanda merah untuk baris bermasalah (batas ukuran file 5 MB, format `.xlsx`, `.xls`, `.csv`), pembuatan kelas & mapel baru secara otomatis saat impor, serta ekspor rekap Excel rapi dan siap cetak.
+- **Undangan Guru via Excel (`undanganGuru`)**: Admin dapat mengunggah daftar guru dan wali kelas lewat Excel tanpa kata sandi; guru baru muncul dengan status **Menunggu login pertama** dan langsung aktif saat menekan **Masuk dengan Akun Google**.
 - **Siap Pasang (PWA)**: Mendukung *Tambahkan ke Layar Utama* dengan path relatif untuk subfolder GitHub Pages (`/LMS-SMP-MUH-ALFURQAN-BJM/`).
 
 ---
@@ -97,7 +99,7 @@ Agar tombol **Masuk dengan Akun Google** berfungsi saat aplikasi dibuka melalui 
 ## (g) Panduan Singkat untuk Guru
 
 1. **Login**:
-   - Buka alamat aplikasi di HP atau komputer, lalu tekan tombol utama **Masuk dengan Akun Google** memakai akun Gmail yang sudah didaftarkan Admin.
+   - Buka alamat aplikasi di HP atau komputer, lalu tekan tombol utama **Masuk dengan Akun Google** memakai akun Gmail yang sudah didaftarkan/diundang Admin (termasuk akun yang berstatus **Menunggu login pertama** dari impor Excel).
    - Jika memakai Email & Kata Sandi dari Admin dan muncul peringatan belum terverifikasi, buka kotak masuk email Anda, klik tautan verifikasi, lalu tekan **Saya Sudah Verifikasi** (atau **Kirim ulang email verifikasi** jika email belum masuk).
 2. **Isi Absen**:
    - Buka menu **Absen**.
@@ -119,5 +121,5 @@ Admin sekolah disarankan melakukan pencadangan data secara berkala:
 
 1. Masuk sebagai **Admin** dan buka menu **Data > Cadangan Data**.
 2. Pada panel **Cadangkan Data Sekolah**, tekan tombol **Cadangkan Semua Data ke Excel**.
-3. Aplikasi akan mengunduh satu file Excel (`Cadangan_Data_LMS_Al_Furqan_YYYY-MM-DD.xlsx`) berisi 8 lembar kerja (*sheet*) lengkap: **Data Siswa**, **Daftar Kelas**, **Mata Pelajaran**, **Absensi Harian**, **Rekap Absen Bulanan**, **Nilai Siswa**, **Akun Pengguna**, dan **Pengaturan** (Bobot Nilai & KKM).
+3. Aplikasi akan mengunduh satu file Excel (`Cadangan_Data_LMS_Al_Furqan_YYYY-MM-DD.xlsx`) berisi 9 lembar kerja (*sheet*) lengkap: **Data Siswa**, **Daftar Kelas**, **Mata Pelajaran**, **Absensi Harian**, **Rekap Absen Bulanan**, **Nilai Siswa**, **Akun Pengguna**, **Undangan Guru**, dan **Pengaturan** (Bobot Nilai & KKM).
 4. Simpan file cadangan tersebut di Google Drive sekolah atau komputer tata usaha.
