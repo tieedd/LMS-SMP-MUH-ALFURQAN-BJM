@@ -227,15 +227,26 @@
             </svg>
             <span>Rekap</span>
           </button>
-          <button type="button" class="nav-item" data-menu="siswa">
+          <button type="button" class="nav-item" data-menu="data">
             <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
               <circle cx="9" cy="7" r="4" />
               <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
               <path d="M16 3.13a4 4 0 0 1 0 7.75" />
             </svg>
-            <span>Data Siswa</span>
+            <span id="sidebar-data-label">Data Sekolah</span>
           </button>
+          <div id="sidebar-data-submenu" class="sidebar-submenu" hidden>
+            <button type="button" class="nav-subitem" data-menu="data-siswa">
+              <span>Data Siswa</span>
+            </button>
+            <button type="button" class="nav-subitem" data-menu="data-akademik">
+              <span>Kelas &amp; Mapel</span>
+            </button>
+            <button type="button" class="nav-subitem" data-menu="data-akun">
+              <span>Akun Guru</span>
+            </button>
+          </div>
         </nav>
 
         <div class="sidebar-footer">
@@ -335,8 +346,8 @@
               <div>
                 <h1 id="judul-nilai" class="page-title">Input Nilai Siswa</h1>
                 <p class="page-desc">
-                  Pilih kelas, mata pelajaran, dan semester, lalu isi nilai Tugas, UTS, dan UAS
-                  (0–100) atau impor dari Excel.
+                  Pilih kelas, mata pelajaran, dan semester, lalu isi nilai Tugas dan ASAS (Asesmen
+                  Sumatif Akhir Semester, 0–100) atau impor dari Excel.
                 </p>
               </div>
               <div class="button-pair" id="nilai-excel-actions">
@@ -380,7 +391,7 @@
 
               <div class="bobot-strip" id="nilai-bobot-bar">
                 <span id="nilai-bobot-label">
-                  Bobot Nilai Akhir: Tugas 30% · UTS 30% · UAS 40%
+                  Bobot Nilai Akhir: Tugas 60% · ASAS 40%
                 </span>
                 <button type="button" id="btn-atur-bobot-nilai" class="btn btn-secondary btn-sm" hidden>
                   Atur Bobot Nilai
@@ -565,8 +576,91 @@
             </div>
           </section>
 
-          <!-- HALAMAN 4: DATA SISWA (termasuk Kelas & Mapel serta Akun Guru khusus Admin) -->
+          <!-- HALAMAN 4: DATA SEKOLAH (HUB KHUSUS ADMIN) -->
+          <section id="halaman-data-sekolah" class="page-section" aria-labelledby="judul-data-sekolah" hidden>
+            <div class="page-header">
+              <div>
+                <h1 id="judul-data-sekolah" class="page-title">Data Sekolah</h1>
+                <p class="page-desc">
+                  Pilih bagian yang ingin Anda kelola di bawah ini.
+                </p>
+              </div>
+            </div>
+
+            <div class="hub-grid">
+              <button type="button" class="hub-card" data-menu="data-siswa">
+                <div class="hub-card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                    <circle cx="9" cy="7" r="4" />
+                    <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                    <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                  </svg>
+                </div>
+                <div class="hub-card-body">
+                  <h2 class="hub-card-title">Data Siswa</h2>
+                  <p class="hub-card-desc">
+                    Tambah siswa, ubah data, unduh template, atau unggah daftar siswa dari Excel.
+                  </p>
+                </div>
+              </button>
+
+              <button type="button" class="hub-card" data-menu="data-akademik">
+                <div class="hub-card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                    <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+                    <path d="M8 7h8M8 11h6" />
+                  </svg>
+                </div>
+                <div class="hub-card-body">
+                  <h2 class="hub-card-title">Kelas &amp; Mapel</h2>
+                  <p class="hub-card-desc">
+                    Atur daftar kelas, wali kelas, tahun ajaran, dan mata pelajaran sekolah.
+                  </p>
+                </div>
+              </button>
+
+              <button type="button" class="hub-card" data-menu="data-akun">
+                <div class="hub-card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                    <circle cx="12" cy="7" r="4" />
+                  </svg>
+                </div>
+                <div class="hub-card-body">
+                  <h2 class="hub-card-title">Akun Guru</h2>
+                  <p class="hub-card-desc">
+                    Buat akun guru atau wali kelas, atur penugasan, dan kirim reset kata sandi.
+                  </p>
+                </div>
+              </button>
+
+              <button type="button" class="hub-card" data-menu="data-cadangan">
+                <div class="hub-card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" y1="15" x2="12" y2="3" />
+                  </svg>
+                </div>
+                <div class="hub-card-body">
+                  <h2 class="hub-card-title">Cadangan Data</h2>
+                  <p class="hub-card-desc">
+                    Simpan salinan semua data sekolah ke satu file Excel sebagai cadangan.
+                  </p>
+                </div>
+              </button>
+            </div>
+          </section>
+
+          <!-- HALAMAN 4A: DATA SISWA -->
           <section id="halaman-siswa" class="page-section" aria-labelledby="judul-siswa" hidden>
+            <div id="siswa-back-bar" class="page-back-bar" hidden>
+              <button type="button" class="btn btn-ghost btn-sm btn-back-hub" data-menu="data">
+                &larr; Kembali
+              </button>
+            </div>
             <div class="page-header">
               <div>
                 <h1 id="judul-siswa" class="page-title">Data Siswa</h1>
@@ -575,118 +669,137 @@
                 </p>
               </div>
               <div class="header-actions" id="admin-siswa-actions">
-                <button type="button" id="btn-tambah-siswa" class="btn btn-primary">
+                <button type="button" id="btn-tambah-siswa" class="btn btn-primary" hidden>
                   + Tambah Siswa
                 </button>
-                <button type="button" id="btn-tambah-akun" class="btn btn-primary" hidden>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="filter-grid filter-grid--3">
+                <div class="form-group">
+                  <label for="siswa-cari" class="form-label">Cari Nama atau NIS</label>
+                  <input
+                    type="search"
+                    id="siswa-cari"
+                    class="form-input"
+                    placeholder="Ketik nama atau NIS siswa..."
+                  />
+                </div>
+                <div class="form-group">
+                  <label for="siswa-filter-kelas" class="form-label">Saring Kelas</label>
+                  <select id="siswa-filter-kelas" class="form-input">
+                    <option value="">Semua Kelas</option>
+                  </select>
+                </div>
+                <div class="form-group form-group--end" id="admin-excel-controls" hidden>
+                  <div class="button-pair">
+                    <button type="button" id="btn-template-excel" class="btn btn-secondary">
+                      Unduh Template Excel
+                    </button>
+                    <label for="input-import-excel" class="btn btn-primary btn-file">
+                      Unggah Data Siswa
+                      <input
+                        type="file"
+                        id="input-import-excel"
+                        accept=".xlsx,.xls,.csv"
+                        hidden
+                      />
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Pratinjau Unggah Excel Siswa (Baris Bermasalah Ditandai Merah) -->
+            <div id="import-preview-panel" class="panel panel-spaced" hidden></div>
+
+            <div id="siswa-container" class="data-area"></div>
+          </section>
+
+          <!-- HALAMAN 4B: KELAS & MAPEL (KHUSUS ADMIN) -->
+          <section id="halaman-akademik" class="page-section" aria-labelledby="judul-akademik" hidden>
+            <div class="page-back-bar">
+              <button type="button" class="btn btn-ghost btn-sm btn-back-hub" data-menu="data">
+                &larr; Kembali
+              </button>
+            </div>
+            <div class="page-header">
+              <div>
+                <h1 id="judul-akademik" class="page-title">Kelas &amp; Mapel</h1>
+                <p class="page-desc">
+                  Kelola daftar kelas, tahun ajaran, dan mata pelajaran beserta guru pengampunya.
+                </p>
+              </div>
+              <div class="header-actions">
+                <button type="button" id="btn-tambah-kelas-top" class="btn btn-secondary">
+                  + Tambah Kelas
+                </button>
+                <button type="button" id="btn-tambah-mapel-top" class="btn btn-primary">
+                  + Tambah Mapel
+                </button>
+              </div>
+            </div>
+
+            <div id="akademik-container" class="data-area"></div>
+          </section>
+
+          <!-- HALAMAN 4C: AKUN GURU (KHUSUS ADMIN) -->
+          <section id="halaman-akun" class="page-section" aria-labelledby="judul-akun" hidden>
+            <div class="page-back-bar">
+              <button type="button" class="btn btn-ghost btn-sm btn-back-hub" data-menu="data">
+                &larr; Kembali
+              </button>
+            </div>
+            <div class="page-header">
+              <div>
+                <h1 id="judul-akun" class="page-title">Akun Guru &amp; Wali Kelas</h1>
+                <p class="page-desc">
+                  Buat akun guru atau wali kelas, atur penugasan kelas dan mapel, atau kirim link
+                  reset kata sandi.
+                </p>
+              </div>
+              <div class="header-actions">
+                <button type="button" id="btn-tambah-akun" class="btn btn-primary">
                   + Tambah Akun Guru
                 </button>
               </div>
             </div>
 
-            <!-- Tab Khusus Admin: Daftar Siswa | Kelas & Mapel | Akun Guru & Wali Kelas -->
-            <div id="admin-data-tabs" class="segmented-tabs segmented-tabs--3" role="tablist" aria-label="Kelola Data Sekolah" hidden>
-              <button
-                type="button"
-                class="segmented-tab is-active"
-                id="tab-admin-siswa"
-                data-admin-tab="siswa"
-                role="tab"
-                aria-selected="true"
-              >
-                Daftar Siswa
-              </button>
-              <button
-                type="button"
-                class="segmented-tab"
-                id="tab-admin-akademik"
-                data-admin-tab="akademik"
-                role="tab"
-                aria-selected="false"
-              >
-                Kelas &amp; Mapel
-              </button>
-              <button
-                type="button"
-                class="segmented-tab"
-                id="tab-admin-akun"
-                data-admin-tab="akun"
-                role="tab"
-                aria-selected="false"
-              >
-                Akun Guru
+            <div id="akun-container" class="data-area"></div>
+          </section>
+
+          <!-- HALAMAN 4D: CADANGAN DATA SEKOLAH (KHUSUS ADMIN) -->
+          <section id="halaman-cadangan" class="page-section" aria-labelledby="judul-cadangan" hidden>
+            <div class="page-back-bar">
+              <button type="button" class="btn btn-ghost btn-sm btn-back-hub" data-menu="data">
+                &larr; Kembali
               </button>
             </div>
+            <div class="page-header">
+              <div>
+                <h1 id="judul-cadangan" class="page-title">Cadangan Data</h1>
+                <p class="page-desc">
+                  Simpan salinan semua data siswa, kelas, mapel, absen, nilai, dan akun ke satu
+                  file Excel di komputer atau HP Anda.
+                </p>
+              </div>
+            </div>
 
-            <!-- Panel Data Siswa: Tombol Cadangkan Semua Data (Khusus Admin) -->
-            <div id="admin-backup-bar" class="panel backup-panel" hidden>
+            <div id="admin-backup-bar" class="panel backup-panel">
               <div class="backup-panel-inner">
                 <div>
                   <h2 class="section-subtitle">Cadangkan Data Sekolah</h2>
                   <p class="section-hint">
-                    Simpan salinan semua data siswa, kelas, mapel, absen, nilai, dan akun ke satu
-                    file Excel di komputer atau HP Anda.
+                    Semua koleksi sekolah akan disusun ke dalam 1 file Excel berisi 8 lembar kerja
+                    untuk arsip sekolah.
                   </p>
                 </div>
-                <button type="button" id="btn-cadangkan-excel" class="btn btn-secondary">
+                <button type="button" id="btn-cadangkan-excel" class="btn btn-primary">
                   Cadangkan Semua Data ke Excel
                 </button>
               </div>
               <div id="backup-progress-box" class="backup-progress-box" aria-live="polite" hidden></div>
-            </div>
-
-            <!-- Panel Daftar Siswa -->
-            <div id="panel-data-siswa">
-              <div class="panel">
-                <div class="filter-grid filter-grid--3">
-                  <div class="form-group">
-                    <label for="siswa-cari" class="form-label">Cari Nama atau NIS</label>
-                    <input
-                      type="search"
-                      id="siswa-cari"
-                      class="form-input"
-                      placeholder="Ketik nama atau NIS siswa..."
-                    />
-                  </div>
-                  <div class="form-group">
-                    <label for="siswa-filter-kelas" class="form-label">Saring Kelas</label>
-                    <select id="siswa-filter-kelas" class="form-input">
-                      <option value="">Semua Kelas</option>
-                    </select>
-                  </div>
-                  <div class="form-group form-group--end" id="admin-excel-controls">
-                    <div class="button-pair">
-                      <button type="button" id="btn-template-excel" class="btn btn-secondary">
-                        Unduh Template Excel
-                      </button>
-                      <label for="input-import-excel" class="btn btn-primary btn-file">
-                        Unggah Data Siswa
-                        <input
-                          type="file"
-                          id="input-import-excel"
-                          accept=".xlsx,.xls,.csv"
-                          hidden
-                        />
-                      </label>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Pratinjau Unggah Excel Siswa (Baris Bermasalah Ditandai Merah) -->
-              <div id="import-preview-panel" class="panel panel-spaced" hidden></div>
-
-              <div id="siswa-container" class="data-area"></div>
-            </div>
-
-            <!-- Panel Kelas & Mapel (Khusus Admin) -->
-            <div id="panel-data-akademik" hidden>
-              <div id="akademik-container" class="data-area"></div>
-            </div>
-
-            <!-- Panel Akun Guru & Wali Kelas (Khusus Admin) -->
-            <div id="panel-data-akun" hidden>
-              <div id="akun-container" class="data-area"></div>
             </div>
           </section>
 
@@ -743,12 +856,13 @@
                   <p class="guide-step-num">Langkah 2</p>
                   <h2 class="guide-title">Periksa Daftar Siswa</h2>
                   <p class="guide-text">
-                    Buka menu <strong>Data Siswa</strong> untuk memastikan daftar nama siswa di kelas
-                    Anda sudah sesuai. Admin sekolah dapat menambah siswa satu per satu atau mengunggah
-                    daftar siswa sekaligus dari Excel.
+                    Buka menu <strong>Data</strong> (atau pilih <strong>Data Siswa</strong>) untuk
+                    memastikan daftar nama siswa di kelas Anda sudah sesuai. Admin sekolah dapat
+                    mengelola siswa, kelas &amp; mapel, akun guru, serta cadangan data lewat
+                    halaman terpisah di menu <strong>Data Sekolah</strong>.
                   </p>
                   <div class="guide-actions">
-                    <button type="button" class="btn btn-secondary btn-sm guide-shortcut-btn" data-guide-menu="siswa">
+                    <button type="button" class="btn btn-secondary btn-sm guide-shortcut-btn" data-guide-menu="data-siswa">
                       Buka Data Siswa
                     </button>
                   </div>
@@ -790,9 +904,8 @@
                   <svg viewBox="0 0 120 90" fill="none">
                     <rect x="14" y="12" width="92" height="66" rx="10" fill="#ffffff" stroke="#b9c9c0" stroke-width="2" />
                     <rect x="24" y="23" width="44" height="6" rx="3" fill="#13221a" />
-                    <rect x="24" y="38" width="22" height="16" rx="4" fill="#edf2ef" stroke="#b9c9c0" />
-                    <rect x="50" y="38" width="22" height="16" rx="4" fill="#edf2ef" stroke="#b9c9c0" />
-                    <rect x="76" y="38" width="22" height="16" rx="4" fill="#e6f4ed" stroke="#0f6b46" stroke-width="1.8" />
+                    <rect x="24" y="38" width="34" height="16" rx="4" fill="#edf2ef" stroke="#b9c9c0" />
+                    <rect x="64" y="38" width="34" height="16" rx="4" fill="#e6f4ed" stroke="#0f6b46" stroke-width="1.8" />
                     <rect x="24" y="61" width="74" height="7" rx="3.5" fill="#0f6b46" />
                   </svg>
                 </div>
@@ -801,9 +914,11 @@
                   <h2 class="guide-title">Isi atau Impor Nilai Siswa</h2>
                   <p class="guide-text">
                     Buka menu <strong>Nilai</strong>, pilih <strong>Kelas</strong>,
-                    <strong>Mata Pelajaran</strong>, dan <strong>Semester</strong>. Ketik nilai Tugas,
-                    UTS, dan UAS (angka 0 sampai 100) atau unggah memakai Template Excel. Nilai akhir
-                    akan terhitung otomatis, lalu tekan <strong>Simpan Semua Nilai</strong>.
+                    <strong>Mata Pelajaran</strong>, dan <strong>Semester</strong>. Ketik nilai
+                    <strong>Tugas</strong> dan <strong>ASAS</strong> (Asesmen Sumatif Akhir
+                    Semester, angka 0 sampai 100) atau unggah memakai Template Excel. Nilai akhir
+                    (bawaan 60% Tugas + 40% ASAS) akan terhitung otomatis, lalu tekan
+                    <strong>Simpan Semua Nilai</strong>.
                   </p>
                   <div class="guide-actions">
                     <button type="button" class="btn btn-secondary btn-sm guide-shortcut-btn" data-guide-menu="nilai">
@@ -870,14 +985,14 @@
           </svg>
           <span>Rekap</span>
         </button>
-        <button type="button" class="bottom-nav-item" data-menu="siswa">
+        <button type="button" class="bottom-nav-item" data-menu="data">
           <svg class="bottom-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
             <circle cx="9" cy="7" r="4" />
             <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
             <path d="M16 3.13a4 4 0 0 1 0 7.75" />
           </svg>
-          <span>Data Siswa</span>
+          <span>Data</span>
         </button>
       </nav>
     </div>

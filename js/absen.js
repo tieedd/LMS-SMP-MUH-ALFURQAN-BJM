@@ -194,7 +194,7 @@ function renderDaftarAbsen() {
       `;
       container
         .querySelector('#btn-absen-ke-siswa')
-        ?.addEventListener('click', () => aturMenuAktif('siswa'));
+        ?.addEventListener('click', () => aturMenuAktif('data-siswa'));
       container
         .querySelector('#btn-absen-contoh')
         ?.addEventListener('click', isiDataContohSiswa);

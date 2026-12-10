@@ -135,15 +135,14 @@ service cloud.firestore {
     }
 
     function isValidNilai(data) {
-      return data.keys().hasAll(['nis', 'kelas', 'mapel', 'semester', 'tugas', 'uts', 'uas', 'akhir', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['nis', 'kelas', 'mapel', 'semester', 'tugas', 'uts', 'uas', 'akhir', 'createdAt', 'updatedAt']) &&
+      return data.keys().hasAll(['nis', 'kelas', 'mapel', 'semester', 'tugas', 'asas', 'akhir', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['nis', 'kelas', 'mapel', 'semester', 'tugas', 'asas', 'akhir', 'createdAt', 'updatedAt']) &&
         isValidId(data.nis) && data.nis.size() <= 30 &&
         isValidId(data.kelas) && data.kelas.size() <= 20 &&
         data.mapel is string && data.mapel.size() >= 1 && data.mapel.size() <= 60 &&
         data.semester is string && data.semester in ['Ganjil', 'Genap'] &&
         isValidScoreOrNull(data.tugas) &&
-        isValidScoreOrNull(data.uts) &&
-        isValidScoreOrNull(data.uas) &&
+        isValidScoreOrNull(data.asas) &&
         (data.akhir is int || data.akhir is float) && data.akhir >= 0 && data.akhir <= 100 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -159,12 +158,11 @@ service cloud.firestore {
     }
 
     function isValidBobotNilai(data) {
-      return data.keys().hasAll(['tugas', 'uts', 'uas', 'updatedAt']) &&
-        data.keys().hasOnly(['tugas', 'uts', 'uas', 'updatedAt']) &&
+      return data.keys().hasAll(['tugas', 'asas', 'updatedAt']) &&
+        data.keys().hasOnly(['tugas', 'asas', 'updatedAt']) &&
         (data.tugas is int || data.tugas is float) && data.tugas >= 0 && data.tugas <= 100 &&
-        (data.uts is int || data.uts is float) && data.uts >= 0 && data.uts <= 100 &&
-        (data.uas is int || data.uas is float) && data.uas >= 0 && data.uas <= 100 &&
-        (data.tugas + data.uts + data.uas) == 100 &&
+        (data.asas is int || data.asas is float) && data.asas >= 0 && data.asas <= 100 &&
+        (data.tugas + data.asas) == 100 &&
         data.updatedAt is timestamp;
     }
 
@@ -366,7 +364,7 @@ service cloud.firestore {
             incoming().mapel == existing().mapel &&
             incoming().nis == existing().nis &&
             incoming().semester == existing().semester &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['tugas', 'uts', 'uas', 'akhir', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['tugas', 'asas', 'akhir', 'updatedAt'])
           )
         ) &&
         incoming().createdAt == existing().createdAt &&

@@ -5,9 +5,9 @@
 2. `kelas/{kelasId}` & `mapel/{mapelId}`: Managed strictly by `admin`. Teachers and homeroom teachers may only read classes/subjects scoped to their role.
 3. `siswa/{nis}`: Document ID equals valid `nis` (`^[a-zA-Z0-9_-]+$`), stores `nama`, `kelas` (must reference an existing `kelas/{kelas}`), and `jk` (`'L' | 'P'`). Managed strictly by `admin`; read-only for assigned `guru` and `wali_kelas`.
 4. `absensi/{kelasId_tanggal}`: Document ID must equal `incoming().kelas + '_' + incoming().tanggal`; stores `tanggal`, `kelas`, and `records` map (`<= 100` entries). Writable by `admin` or active `guru` for `kelas in myProfile().kelasDiampu`; read-only for `wali_kelas`.
-5. `nilai/{nis_mapel_semester}`: Stores `nis` (must match `siswa/{nis}` in `kelas`), `kelas`, `mapel`, `semester` (`Ganjil` | `Genap`), numeric `tugas`, `uts`, `uas`, `akhir` (`0..100` or null for component scores). Writable by `admin` or active `guru` for matching `kelasDiampu` and `mapelDiampu`.
+5. `nilai/{nis_mapel_semester}`: Stores `nis` (must match `siswa/{nis}` in `kelas`), `kelas`, `mapel`, `semester` (`Ganjil` | `Genap`), numeric `tugas`, `asas`, `akhir` (`0..100` or null for component scores). Writable by `admin` or active `guru` for matching `kelasDiampu` and `mapelDiampu`.
 6. `rekapAbsen/{kelasId_bulan}`: Document ID must equal `incoming().kelas + '_' + incoming().bulan`; stores monthly `ringkasan` H/S/I/A summary writable by `admin` or `guru` for `kelasDiampu`, readable by `wali_kelas` for `waliKelas`.
-7. `pengaturan/{bobotNilai|kkm}`: Readable by active verified staff; writable strictly by `admin` with bounded numeric values (`bobotNilai` sums to 100, `kkm` between 0 and 100).
+7. `pengaturan/{bobotNilai|kkm}`: Readable by active verified staff; writable strictly by `admin` with bounded numeric values (`bobotNilai` `tugas + asas` sums to 100, `kkm` between 0 and 100).
 
 ## 2. Adversarial Test Payloads ("Dirty Dozen")
 1. Unauthenticated read/list on `/siswa`, `/kelas`, `/absensi`, `/nilai`, or `/rekapAbsen`.

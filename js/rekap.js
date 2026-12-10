@@ -804,8 +804,7 @@ function hitungRekapNilai() {
         mapel: rec.mapel,
         semester: rec.semester,
         tugas: rec.tugas ?? null,
-        uts: rec.uts ?? null,
-        uas: rec.uas ?? null,
+        asas: rec.asas ?? null,
         akhir: akhirVal,
         predikat: predikatNilai(akhirVal),
         diBawahKkm: akhirVal !== null && akhirVal < kkm,
@@ -814,8 +813,7 @@ function hitungRekapNilai() {
     }
 
     const tugas = rataRata(records.map((r) => r.tugas));
-    const uts = rataRata(records.map((r) => r.uts));
-    const uas = rataRata(records.map((r) => r.uas));
+    const asas = rataRata(records.map((r) => r.asas));
     const akhir = rataRata(records.map((r) => r.akhir));
 
     return {
@@ -825,8 +823,7 @@ function hitungRekapNilai() {
       mapel: mapel || 'Semua Mapel',
       semester: semester || 'Semua',
       tugas,
-      uts,
-      uas,
+      asas,
       akhir,
       predikat: predikatNilai(akhir),
       diBawahKkm: akhir !== null && akhir < kkm,
@@ -1037,12 +1034,8 @@ function renderRekapNilai() {
             <span class="rekap-metric-value">${tampilAngka(r.tugas)}</span>
           </div>
           <div class="rekap-metric-item">
-            <span class="rekap-metric-label">UTS</span>
-            <span class="rekap-metric-value">${tampilAngka(r.uts)}</span>
-          </div>
-          <div class="rekap-metric-item">
-            <span class="rekap-metric-label">UAS</span>
-            <span class="rekap-metric-value">${tampilAngka(r.uas)}</span>
+            <span class="rekap-metric-label">ASAS</span>
+            <span class="rekap-metric-value">${tampilAngka(r.asas)}</span>
           </div>
           <div class="rekap-metric-item">
             <span class="rekap-metric-label">Nilai Akhir</span>
@@ -1072,8 +1065,7 @@ function renderRekapNilai() {
         <td><strong>${escapeHtml(r.nama)}</strong></td>
         <td>Kelas ${escapeHtml(r.kelas)}</td>
         <td class="td-num">${tampilAngka(r.tugas)}</td>
-        <td class="td-num">${tampilAngka(r.uts)}</td>
-        <td class="td-num">${tampilAngka(r.uas)}</td>
+        <td class="td-num">${tampilAngka(r.asas)}</td>
         <td class="td-num"><strong>${tampilAngka(r.akhir)}</strong></td>
         <td>${escapeHtml(r.predikat)}</td>
         <td>${kkmBadge}</td>
@@ -1093,8 +1085,7 @@ function renderRekapNilai() {
             <th>Nama Siswa</th>
             <th>Kelas</th>
             <th class="td-num">Tugas</th>
-            <th class="td-num">UTS</th>
-            <th class="td-num">UAS</th>
+            <th class="td-num">ASAS</th>
             <th class="td-num">Akhir</th>
             <th>Predikat</th>
             <th>Status KKM (${kkm})</th>

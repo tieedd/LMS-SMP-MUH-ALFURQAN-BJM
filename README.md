@@ -14,7 +14,7 @@ Fitur utama:
   - **Admin (`admin`)**: Mengelola semua data siswa, kelas, mata pelajaran, impor/ekspor Excel, pengaturan bobot nilai & KKM, cadangan semua data ke Excel, serta mengelola akun guru/wali kelas.
   - **Guru (`guru`)**: Mencatat absen kelas yang diajar dan menginput atau mengimpor nilai mata pelajaran yang diampu.
   - **Wali Kelas (`wali_kelas`)**: Memantau rekap absen dan rekap nilai untuk kelas perwaliannya.
-- **4 Menu Utama + Panduan Guru**: Hanya **Absen**, **Nilai**, **Rekap**, dan **Data Siswa** (ditambah halaman **Panduan Guru** 5 langkah bergambar).
+- **4 Menu Utama + Panduan Guru**: Hanya **Absen**, **Nilai**, **Rekap**, dan **Data** (**Data Sekolah** untuk Admin, atau **Data Siswa** untuk Guru/Wali Kelas), ditambah halaman **Panduan Guru** 5 langkah bergambar.
 - **Responsif HP & PC**: Menu bawah dan tampilan kartu di layar HP; menu samping dan tampilan tabel di layar PC.
 - **Impor & Ekspor Excel (SheetJS)**: Unduh template siswa & nilai, pratinjau unggahan Excel dengan penanda merah untuk baris bermasalah (batas ukuran file 5 MB, format `.xlsx`, `.xls`, `.csv`), serta ekspor rekap Excel rapi dan siap cetak.
 - **Siap Pasang (PWA)**: Mendukung *Tambahkan ke Layar Utama* dengan path relatif untuk subfolder GitHub Pages (`/LMS-SMP-MUH-ALFURQAN-BJM/`).
@@ -64,7 +64,7 @@ Tidak ada alamat email admin yang ditanam di dalam kode aplikasi. Admin pertama 
 4. Klik **Start collection**, isi Collection ID: `admins`.
 5. Pada **Document ID**, tempelkan **UID akun Admin** yang sudah disalin tadi.
 6. Tambahkan minimal satu field (misalnya Field: `aktif`, Type: `boolean`, Value: `true`), lalu klik **Save**.
-7. Buka kembali aplikasi dan login memakai akun Admin tersebut. Profil `users/{uid}` dengan `role: "admin"` dan `aktif: true` akan otomatis dibuat sehingga Admin dapat mulai menambah data kelas, siswa, dan akun guru lewat menu **Data Siswa > Akun Guru**.
+7. Buka kembali aplikasi dan login memakai akun Admin tersebut. Profil `users/{uid}` dengan `role: "admin"` dan `aktif: true` akan otomatis dibuat sehingga Admin dapat mulai menambah data kelas, siswa, dan akun guru lewat menu **Data Sekolah > Akun Guru**.
 
 ---
 
@@ -105,7 +105,7 @@ Agar tombol **Masuk dengan Akun Google** berfungsi saat aplikasi dibuka melalui 
    - Semua siswa otomatis bertanda **Hadir**. Sentuh nama siswa (atau tombol status) untuk mengubah menjadi **Sakit**, **Izin**, atau **Alpa**, lalu tekan **Simpan Absen** hingga muncul notifikasi **Berhasil disimpan ✓**.
 3. **Isi Nilai**:
    - Buka menu **Nilai**, lalu pilih **Kelas**, **Mata Pelajaran**, dan **Semester**.
-   - Ketik nilai **Tugas**, **UTS**, dan **UAS** (angka `0` sampai `100`) — Nilai Akhir terhitung otomatis sesuai bobot — lalu tekan **Simpan Semua Nilai**.
+   - Ketik nilai **Tugas** dan **ASAS** (Asesmen Sumatif Akhir Semester, angka `0` sampai `100`) — Nilai Akhir terhitung otomatis (bawaan **60% Tugas + 40% ASAS**) — lalu tekan **Simpan Semua Nilai**.
    - Untuk pengisian cepat lewat Excel, tekan **Unduh Template Nilai**, isi nilai di Excel (format `.xlsx`/`.xls`/`.csv`, maksimal 5 MB), unggah lewat **Impor Nilai dari Excel**, periksa pratinjau, lalu tekan **Simpan**.
 4. **Unduh Rekap**:
    - Buka menu **Rekap**, lalu pilih tab **Rekap Absen** atau **Rekap Nilai**.
@@ -117,7 +117,7 @@ Agar tombol **Masuk dengan Akun Google** berfungsi saat aplikasi dibuka melalui 
 
 Admin sekolah disarankan melakukan pencadangan data secara berkala:
 
-1. Masuk sebagai **Admin** dan buka menu **Data Siswa**.
-2. Pada panel **Cadangkan Data Sekolah** di bagian atas halaman, tekan tombol **Cadangkan Semua Data ke Excel**.
+1. Masuk sebagai **Admin** dan buka menu **Data > Cadangan Data**.
+2. Pada panel **Cadangkan Data Sekolah**, tekan tombol **Cadangkan Semua Data ke Excel**.
 3. Aplikasi akan mengunduh satu file Excel (`Cadangan_Data_LMS_Al_Furqan_YYYY-MM-DD.xlsx`) berisi 8 lembar kerja (*sheet*) lengkap: **Data Siswa**, **Daftar Kelas**, **Mata Pelajaran**, **Absensi Harian**, **Rekap Absen Bulanan**, **Nilai Siswa**, **Akun Pengguna**, dan **Pengaturan** (Bobot Nilai & KKM).
 4. Simpan file cadangan tersebut di Google Drive sekolah atau komputer tata usaha.

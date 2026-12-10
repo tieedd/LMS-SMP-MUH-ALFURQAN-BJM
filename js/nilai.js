@@ -38,11 +38,11 @@ import {
 } from './ui.js';
 import { downloadTemplateNilaiExcel, parseNilaiExcelFile } from './excel.js';
 
-let bobotNilai = { tugas: 30, uts: 30, uas: 40 };
+let bobotNilai = { tugas: 60, asas: 40 };
 let bobotSudahDimuat = false;
 const cacheNilaiPerScope = new Map();
 let semuaNilaiCache = [];
-let nilaiDraft = new Map(); // nis -> { tugas, uts, uas, akhir, exists }
+let nilaiDraft = new Map(); // nis -> { tugas, asas, akhir, exists }
 let previewNilaiState = null;
 
 function getNilaiScopeKey(kelas, mapel) {
@@ -63,8 +63,7 @@ function perbaruiCacheNilaiSetelahSimpan(kelas, mapel, semester, daftarTersimpan
       mapel,
       semester,
       tugas: item.tugas,
-      uts: item.uts,
-      uas: item.uas,
+      asas: item.asas,
       akhir: item.akhir
     });
   });
@@ -79,7 +78,7 @@ function perbaruiTampilanBobot() {
   const labelEl = document.getElementById('nilai-bobot-label');
   const btnAtur = document.getElementById('btn-atur-bobot-nilai');
   if (labelEl) {
-    labelEl.textContent = `Bobot Nilai Akhir: Tugas ${bobotNilai.tugas}% · UTS ${bobotNilai.uts}% · UAS ${bobotNilai.uas}%`;
+    labelEl.textContent = `Bobot Nilai Akhir: Tugas ${bobotNilai.tugas}% · ASAS ${bobotNilai.asas}%`;
   }
   if (btnAtur) {
     btnAtur.hidden = !isAdmin();
@@ -95,17 +94,24 @@ async function muatBobotNilai() {
   try {
     const snap = await getDoc(doc(db, 'pengaturan', 'bobotNilai'));
     if (snap.exists()) {
-      const d = snap.data();
-      const t = Number(d.tugas ?? 30);
-      const u = Number(d.uts ?? 30);
-      const a = Number(d.uas ?? 40);
-      if (t + u + a === 100) {
-        bobotNilai = { tugas: t, uts: u, uas: a };
+      const d = snap.data() || {};
+      const hanyaFieldBaru = Object.keys(d).every((k) =>
+        ['tugas', 'asas', 'updatedAt'].includes(k)
+      );
+      if (
+        hanyaFieldBaru &&
+        typeof d.tugas === 'number' &&
+        typeof d.asas === 'number' &&
+        d.tugas >= 0 &&
+        d.asas >= 0 &&
+        d.tugas + d.asas === 100
+      ) {
+        bobotNilai = { tugas: d.tugas, asas: d.asas };
       }
     }
     bobotSudahDimuat = true;
   } catch {
-    // Gunakan default 30/30/40 jika pengaturan belum ada
+    // Gunakan default 60/40 jika pengaturan belum ada
   }
   perbaruiTampilanBobot();
 }
@@ -119,10 +125,11 @@ function bukaModalBobotNilai() {
 
   form.innerHTML = `
     <p style="margin:0; color:var(--text-secondary);">
-      Atur persentase bobot untuk menghitung Nilai Akhir otomatis. Jumlah ketiga bobot harus tepat
+      Atur persentase bobot untuk menghitung Nilai Akhir otomatis dari nilai <strong>Tugas</strong>
+      dan <strong>ASAS</strong> (Asesmen Sumatif Akhir Semester). Jumlah kedua bobot harus tepat
       <strong>100%</strong>.
     </p>
-    <div class="filter-grid filter-grid--3">
+    <div class="filter-grid">
       <div class="form-group">
         <label for="modal-bobot-tugas" class="form-label">Tugas (%)</label>
         <input
@@ -137,29 +144,16 @@ function bukaModalBobotNilai() {
         />
       </div>
       <div class="form-group">
-        <label for="modal-bobot-uts" class="form-label">UTS (%)</label>
+        <label for="modal-bobot-asas" class="form-label">ASAS (%)</label>
         <input
           type="number"
-          id="modal-bobot-uts"
+          id="modal-bobot-asas"
           class="form-input"
           min="0"
           max="100"
           step="1"
           required
-          value="${bobotNilai.uts}"
-        />
-      </div>
-      <div class="form-group">
-        <label for="modal-bobot-uas" class="form-label">UAS (%)</label>
-        <input
-          type="number"
-          id="modal-bobot-uas"
-          class="form-input"
-          min="0"
-          max="100"
-          step="1"
-          required
-          value="${bobotNilai.uas}"
+          value="${bobotNilai.asas}"
         />
       </div>
     </div>
@@ -173,17 +167,16 @@ function bukaModalBobotNilai() {
   `;
 
   const inputT = form.querySelector('#modal-bobot-tugas');
-  const inputU = form.querySelector('#modal-bobot-uts');
-  const inputA = form.querySelector('#modal-bobot-uas');
+  const inputA = form.querySelector('#modal-bobot-asas');
   const totalEl = form.querySelector('#modal-bobot-total');
 
   function perbaruiTotal() {
-    const sum = Number(inputT.value || 0) + Number(inputU.value || 0) + Number(inputA.value || 0);
+    const sum = Number(inputT.value || 0) + Number(inputA.value || 0);
     totalEl.textContent = `Total Bobot: ${sum}%`;
     totalEl.style.color = sum === 100 ? '#15803d' : '#b91c1c';
   }
 
-  [inputT, inputU, inputA].forEach((inp) => inp.addEventListener('input', perbaruiTotal));
+  [inputT, inputA].forEach((inp) => inp.addEventListener('input', perbaruiTotal));
   perbaruiTotal();
 
   form.querySelector('#btn-batal-bobot').addEventListener('click', tutupModal);
@@ -191,19 +184,16 @@ function bukaModalBobotNilai() {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const tugas = Number(inputT.value);
-    const uts = Number(inputU.value);
-    const uas = Number(inputA.value);
+    const asas = Number(inputA.value);
 
     if (
       Number.isNaN(tugas) ||
-      Number.isNaN(uts) ||
-      Number.isNaN(uas) ||
+      Number.isNaN(asas) ||
       tugas < 0 ||
-      uts < 0 ||
-      uas < 0 ||
-      tugas + uts + uas !== 100
+      asas < 0 ||
+      tugas + asas !== 100
     ) {
-      tampilkanError('Jumlah bobot Tugas + UTS + UAS harus tepat 100%.');
+      tampilkanError('Jumlah bobot Tugas + ASAS harus tepat 100%.');
       return;
     }
 
@@ -215,15 +205,14 @@ function bukaModalBobotNilai() {
     try {
       await setDoc(doc(db, 'pengaturan', 'bobotNilai'), {
         tugas,
-        uts,
-        uas,
+        asas,
         updatedAt: serverTimestamp()
       });
-      bobotNilai = { tugas, uts, uas };
+      bobotNilai = { tugas, asas };
       perbaruiTampilanBobot();
       isiDraftDariFilterSaatIni();
       tutupModal();
-      tampilkanSukses(`Bobot nilai berhasil diatur: Tugas ${tugas}%, UTS ${uts}%, UAS ${uas}%.`);
+      tampilkanSukses(`Bobot nilai berhasil diatur: Tugas ${tugas}%, ASAS ${asas}%.`);
     } catch (error) {
       submitBtn.disabled = false;
       submitBtn.textContent = 'Simpan Bobot';
@@ -293,11 +282,10 @@ function isSkorValidString(raw) {
   return !Number.isNaN(n) && n >= 0 && n <= 100;
 }
 
-function hitungAkhir(tugasStr, utsStr, uasStr) {
+function hitungAkhir(tugasStr, asasStr) {
   const pasangan = [
     { raw: tugasStr, w: bobotNilai.tugas },
-    { raw: utsStr, w: bobotNilai.uts },
-    { raw: uasStr, w: bobotNilai.uas }
+    { raw: asasStr, w: bobotNilai.asas }
   ]
     .map((p) => ({ teks: String(p.raw ?? '').trim(), w: p.w }))
     .filter((p) => p.teks !== '')
@@ -325,9 +313,9 @@ function hitungPredikatSingkat(akhirVal) {
 }
 
 function sinkronInputNilai(nis, field, value) {
-  const prev = nilaiDraft.get(nis) || { tugas: '', uts: '', uas: '', akhir: '', exists: false };
+  const prev = nilaiDraft.get(nis) || { tugas: '', asas: '', akhir: '', exists: false };
   const next = { ...prev, [field]: value };
-  next.akhir = hitungAkhir(next.tugas, next.uts, next.uas);
+  next.akhir = hitungAkhir(next.tugas, next.asas);
   nilaiDraft.set(nis, next);
 
   const valid = isSkorValidString(value);
@@ -343,9 +331,8 @@ function sinkronInputNilai(nis, field, value) {
     .querySelectorAll(`[data-nilai-error="${CSS.escape(nis)}"]`)
     .forEach((el) => {
       const errList = [];
-      if (!isSkorValidString(next.tugas)) errList.push('Tugas harus 0–100');
-      if (!isSkorValidString(next.uts)) errList.push('UTS harus 0–100');
-      if (!isSkorValidString(next.uas)) errList.push('UAS harus 0–100');
+      if (!isSkorValidString(next.tugas)) errList.push('Tugas harus antara 0 sampai 100');
+      if (!isSkorValidString(next.asas)) errList.push('ASAS harus antara 0 sampai 100');
       el.textContent = errList.join(' · ');
       el.hidden = errList.length === 0;
     });
@@ -413,7 +400,7 @@ function renderInputNilai() {
       `;
       container
         .querySelector('#btn-nilai-ke-siswa')
-        ?.addEventListener('click', () => aturMenuAktif('siswa'));
+        ?.addEventListener('click', () => aturMenuAktif('data-siswa'));
       container
         .querySelector('#btn-nilai-contoh')
         ?.addEventListener('click', isiDataContohSiswa);
@@ -439,7 +426,7 @@ function renderInputNilai() {
       <div class="empty-state">
         <h2 class="empty-title">Pilih Kelas &amp; Mata Pelajaran</h2>
         <p class="empty-desc">
-          Pilih kelas dan mata pelajaran pada kotak di atas untuk mengisi nilai Tugas, UTS, dan UAS.
+          Pilih kelas dan mata pelajaran pada kotak di atas untuk mengisi nilai Tugas dan ASAS.
         </p>
       </div>
     `;
@@ -451,7 +438,7 @@ function renderInputNilai() {
 
   const cardsHtml = siswaList
     .map((s) => {
-      const d = nilaiDraft.get(s.nis) || { tugas: '', uts: '', uas: '', akhir: '' };
+      const d = nilaiDraft.get(s.nis) || { tugas: '', asas: '', akhir: '' };
       return `
         <article class="student-card">
           <div class="student-card-top">
@@ -485,33 +472,18 @@ function renderInputNilai() {
               />
             </div>
             <div class="form-group">
-              <label class="form-label">UTS</label>
+              <label class="form-label">ASAS</label>
               <input
                 type="number"
                 min="0"
                 max="100"
                 step="0.1"
                 inputmode="decimal"
-                class="form-input score-input ${isSkorValidString(d.uts) ? '' : 'input-invalid'}"
-                data-nilai-field="uts"
+                class="form-input score-input ${isSkorValidString(d.asas) ? '' : 'input-invalid'}"
+                data-nilai-field="asas"
                 data-nilai-nis="${escapeHtml(s.nis)}"
                 placeholder="0-100"
-                value="${escapeHtml(d.uts)}"
-              />
-            </div>
-            <div class="form-group">
-              <label class="form-label">UAS</label>
-              <input
-                type="number"
-                min="0"
-                max="100"
-                step="0.1"
-                inputmode="decimal"
-                class="form-input score-input ${isSkorValidString(d.uas) ? '' : 'input-invalid'}"
-                data-nilai-field="uas"
-                data-nilai-nis="${escapeHtml(s.nis)}"
-                placeholder="0-100"
-                value="${escapeHtml(d.uas)}"
+                value="${escapeHtml(d.asas)}"
               />
             </div>
           </div>
@@ -523,7 +495,7 @@ function renderInputNilai() {
 
   const rowsHtml = siswaList
     .map((s, idx) => {
-      const d = nilaiDraft.get(s.nis) || { tugas: '', uts: '', uas: '', akhir: '' };
+      const d = nilaiDraft.get(s.nis) || { tugas: '', asas: '', akhir: '' };
       return `
         <tr>
           <td class="td-center">${idx + 1}</td>
@@ -540,7 +512,7 @@ function renderInputNilai() {
               step="0.1"
               inputmode="decimal"
               class="form-input score-input ${isSkorValidString(d.tugas) ? '' : 'input-invalid'}"
-              style="width: 96px"
+              style="width: 104px"
               data-nilai-field="tugas"
               data-nilai-nis="${escapeHtml(s.nis)}"
               placeholder="0-100"
@@ -554,27 +526,12 @@ function renderInputNilai() {
               max="100"
               step="0.1"
               inputmode="decimal"
-              class="form-input score-input ${isSkorValidString(d.uts) ? '' : 'input-invalid'}"
-              style="width: 96px"
-              data-nilai-field="uts"
+              class="form-input score-input ${isSkorValidString(d.asas) ? '' : 'input-invalid'}"
+              style="width: 104px"
+              data-nilai-field="asas"
               data-nilai-nis="${escapeHtml(s.nis)}"
               placeholder="0-100"
-              value="${escapeHtml(d.uts)}"
-            />
-          </td>
-          <td>
-            <input
-              type="number"
-              min="0"
-              max="100"
-              step="0.1"
-              inputmode="decimal"
-              class="form-input score-input ${isSkorValidString(d.uas) ? '' : 'input-invalid'}"
-              style="width: 96px"
-              data-nilai-field="uas"
-              data-nilai-nis="${escapeHtml(s.nis)}"
-              placeholder="0-100"
-              value="${escapeHtml(d.uas)}"
+              value="${escapeHtml(d.asas)}"
             />
           </td>
           <td class="td-num">
@@ -600,8 +557,7 @@ function renderInputNilai() {
             <th>NIS</th>
             <th>Nama Siswa</th>
             <th>Tugas (${bobotNilai.tugas}%)</th>
-            <th>UTS (${bobotNilai.uts}%)</th>
-            <th>UAS (${bobotNilai.uas}%)</th>
+            <th>ASAS (${bobotNilai.asas}%)</th>
             <th class="td-num">Akhir</th>
             <th>Predikat</th>
           </tr>
@@ -632,12 +588,11 @@ function isiDraftDariFilterSaatIni() {
     );
     if (cocok) {
       const tugas = cocok.tugas !== null && cocok.tugas !== undefined ? String(cocok.tugas) : '';
-      const uts = cocok.uts !== null && cocok.uts !== undefined ? String(cocok.uts) : '';
-      const uas = cocok.uas !== null && cocok.uas !== undefined ? String(cocok.uas) : '';
-      const akhir = hitungAkhir(tugas, uts, uas);
-      nilaiDraft.set(s.nis, { tugas, uts, uas, akhir, exists: true });
+      const asas = cocok.asas !== null && cocok.asas !== undefined ? String(cocok.asas) : '';
+      const akhir = hitungAkhir(tugas, asas);
+      nilaiDraft.set(s.nis, { tugas, asas, akhir, exists: true });
     } else {
-      nilaiDraft.set(s.nis, { tugas: '', uts: '', uas: '', akhir: '', exists: false });
+      nilaiDraft.set(s.nis, { tugas: '', asas: '', akhir: '', exists: false });
     }
   });
 
@@ -682,9 +637,9 @@ function renderPratinjauImportNilai() {
             Baris ${r.barisKe}: ${escapeHtml(r.nama)} (NIS ${escapeHtml(r.nis || '-')})
           </h3>
           <p class="student-meta num">
-            Tugas: ${escapeHtml(tampilAngka(r.tugas))} · UTS: ${escapeHtml(
-        tampilAngka(r.uts)
-      )} · UAS: ${escapeHtml(tampilAngka(r.uas))} · Akhir: ${escapeHtml(tampilAngka(r.akhir))}
+            Tugas: ${escapeHtml(tampilAngka(r.tugas))} · ASAS: ${escapeHtml(
+        tampilAngka(r.asas)
+      )} · Akhir: ${escapeHtml(tampilAngka(r.akhir))}
           </p>
           <p class="${r.valid ? 'ok-reason-text' : 'error-reason-text'}" style="margin:6px 0 0">
             ${r.valid ? 'Siap disimpan' : escapeHtml(r.alasanError)}
@@ -703,8 +658,7 @@ function renderPratinjauImportNilai() {
         <td class="num">${escapeHtml(r.nis || '-')}</td>
         <td><strong>${escapeHtml(r.nama)}</strong></td>
         <td class="td-num">${escapeHtml(tampilAngka(r.tugas))}</td>
-        <td class="td-num">${escapeHtml(tampilAngka(r.uts))}</td>
-        <td class="td-num">${escapeHtml(tampilAngka(r.uas))}</td>
+        <td class="td-num">${escapeHtml(tampilAngka(r.asas))}</td>
         <td class="td-num"><strong>${escapeHtml(tampilAngka(r.akhir))}</strong></td>
         <td>
           ${
@@ -764,8 +718,7 @@ function renderPratinjauImportNilai() {
             <th>NIS</th>
             <th>Nama</th>
             <th class="td-num">Tugas</th>
-            <th class="td-num">UTS</th>
-            <th class="td-num">UAS</th>
+            <th class="td-num">ASAS</th>
             <th class="td-num">Akhir</th>
             <th>Keterangan</th>
           </tr>
@@ -784,7 +737,7 @@ function renderPratinjauImportNilai() {
 async function simpanHasilImportNilaiBatch() {
   if (!previewNilaiState || previewNilaiState.validRows.length === 0) return;
 
-  const { kelas, mapel, semester, validRows, invalidRows } = previewNilaiState;
+  const { kelas, mapel, semester, validRows } = previewNilaiState;
   const btn = document.getElementById('btn-simpan-preview-nilai');
   if (btn) {
     btn.disabled = true;
@@ -809,8 +762,7 @@ async function simpanHasilImportNilaiBatch() {
         if (sudahAda) {
           batch.update(ref, {
             tugas: row.tugas,
-            uts: row.uts,
-            uas: row.uas,
+            asas: row.asas,
             akhir: row.akhir,
             updatedAt: serverTimestamp()
           });
@@ -821,8 +773,7 @@ async function simpanHasilImportNilaiBatch() {
             mapel,
             semester,
             tugas: row.tugas,
-            uts: row.uts,
-            uas: row.uas,
+            asas: row.asas,
             akhir: row.akhir,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp()
@@ -924,7 +875,7 @@ function parseSkorOpsional(raw, namaSiswa, labelKomponen) {
   if (Number.isNaN(angka) || angka < 0 || angka > 100) {
     return {
       ok: false,
-      error: `Nilai ${labelKomponen} untuk ${namaSiswa} harus angka antara 0 sampai 100 (saat ini: "${teks}").`
+      error: `${labelKomponen} untuk ${namaSiswa} harus antara 0 sampai 100 (saat ini: "${teks}").`
     };
   }
   return { ok: true, value: Math.round(angka * 10) / 10 };
@@ -956,34 +907,28 @@ async function simpanSemuaNilai() {
       tampilkanError(cekTugas.error);
       return;
     }
-    const cekUts = parseSkorOpsional(draft.uts, s.nama, 'UTS');
-    if (!cekUts.ok) {
-      tampilkanError(cekUts.error);
-      return;
-    }
-    const cekUas = parseSkorOpsional(draft.uas, s.nama, 'UAS');
-    if (!cekUas.ok) {
-      tampilkanError(cekUas.error);
+    const cekAsas = parseSkorOpsional(draft.asas, s.nama, 'ASAS');
+    if (!cekAsas.ok) {
+      tampilkanError(cekAsas.error);
       return;
     }
 
-    if (cekTugas.value === null && cekUts.value === null && cekUas.value === null) {
+    if (cekTugas.value === null && cekAsas.value === null) {
       continue;
     }
 
-    const akhir = hitungAkhir(draft.tugas, draft.uts, draft.uas);
+    const akhir = hitungAkhir(draft.tugas, draft.asas);
     dataUntukSimpan.push({
       siswa: s,
       tugas: cekTugas.value,
-      uts: cekUts.value,
-      uas: cekUas.value,
+      asas: cekAsas.value,
       akhir: Number(akhir),
       exists: draft.exists
     });
   }
 
   if (dataUntukSimpan.length === 0) {
-    tampilkanError('Isi minimal satu nilai (Tugas, UTS, atau UAS) sebelum menyimpan.');
+    tampilkanError('Isi minimal satu nilai (Tugas atau ASAS) sebelum menyimpan.');
     return;
   }
 
@@ -1008,8 +953,7 @@ async function simpanSemuaNilai() {
         if (item.exists) {
           batch.update(ref, {
             tugas: item.tugas,
-            uts: item.uts,
-            uas: item.uas,
+            asas: item.asas,
             akhir: item.akhir,
             updatedAt: serverTimestamp()
           });
@@ -1020,8 +964,7 @@ async function simpanSemuaNilai() {
             mapel,
             semester,
             tugas: item.tugas,
-            uts: item.uts,
-            uas: item.uas,
+            asas: item.asas,
             akhir: item.akhir,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp()
@@ -1039,8 +982,7 @@ async function simpanSemuaNilai() {
       dataUntukSimpan.map((item) => ({
         nis: item.siswa.nis,
         tugas: item.tugas,
-        uts: item.uts,
-        uas: item.uas,
+        asas: item.asas,
         akhir: item.akhir
       }))
     );

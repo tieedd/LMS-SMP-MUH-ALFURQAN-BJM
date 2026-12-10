@@ -272,8 +272,7 @@ export function exportRekapNilaiExcel({
     'Mata Pelajaran',
     'Semester',
     'Tugas',
-    'UTS',
-    'UAS',
+    'ASAS',
     'Nilai Akhir',
     'Predikat',
     `Status KKM (${kkm})`
@@ -306,8 +305,7 @@ export function exportRekapNilaiExcel({
       row.mapel || '-',
       row.semester || '-',
       row.tugas ?? '-',
-      row.uts ?? '-',
-      row.uas ?? '-',
+      row.asas ?? '-',
       row.akhir ?? '-',
       row.predikat,
       statusKkm
@@ -470,7 +468,7 @@ export async function parseSiswaExcelFile(file, { kelasValidList = [], existingN
     if (!row.kelas) {
       masalah.push('Kolom Kelas kosong');
     } else if (kelasMap.size === 0) {
-      masalah.push('Daftar kelas di sekolah belum dibuat (buka tab Kelas & Mapel dahulu)');
+      masalah.push('Daftar kelas di sekolah belum dibuat (buka menu Kelas & Mapel dahulu)');
     } else if (!kelasMap.has(row.kelasUpper)) {
       masalah.push(`Kelas "${row.kelas}" tidak dikenal (belum terdaftar di data Kelas)`);
     }
@@ -518,19 +516,19 @@ export function downloadTemplateNilaiExcel({
 } = {}) {
   const XLSX = pastikanSheetJS();
 
-  const sheetData = [['NIS', 'Nama', 'Tugas', 'UTS', 'UAS']];
+  const sheetData = [['NIS', 'Nama', 'Tugas', 'ASAS']];
 
   if (siswaList.length > 0) {
     siswaList.forEach((s) => {
-      sheetData.push([s.nis, s.nama, '', '', '']);
+      sheetData.push([s.nis, s.nama, '', '']);
     });
   } else {
-    sheetData.push(['2026001', 'Ahmad Fauzi', 85, 80, 88]);
-    sheetData.push(['2026002', 'Aisyah Putri Ramadhani', 90, 85, 92]);
+    sheetData.push(['2026001', 'Ahmad Fauzi', 85, 88]);
+    sheetData.push(['2026002', 'Aisyah Putri Ramadhani', 90, 92]);
   }
 
   const ws = XLSX.utils.aoa_to_sheet(sheetData);
-  ws['!cols'] = [{ wch: 16 }, { wch: 30 }, { wch: 10 }, { wch: 10 }, { wch: 10 }];
+  ws['!cols'] = [{ wch: 16 }, { wch: 30 }, { wch: 12 }, { wch: 12 }];
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Nilai Siswa');
@@ -541,11 +539,10 @@ export function downloadTemplateNilaiExcel({
   return fileName;
 }
 
-function hitungAkhirExcel(tugas, uts, uas, bobot) {
+function hitungAkhirExcel(tugas, asas, bobot) {
   const pasangan = [
-    { val: tugas, w: Number(bobot?.tugas ?? 30) },
-    { val: uts, w: Number(bobot?.uts ?? 30) },
-    { val: uas, w: Number(bobot?.uas ?? 40) }
+    { val: tugas, w: Number(bobot?.tugas ?? 60) },
+    { val: asas, w: Number(bobot?.asas ?? 40) }
   ].filter((p) => p.val !== null);
 
   if (pasangan.length === 0) return null;
@@ -566,7 +563,7 @@ function parseNilaiSel(raw, label) {
   if (Number.isNaN(num) || num < 0 || num > 100) {
     return {
       ok: false,
-      error: `Nilai ${label} "${teks}" harus angka antara 0 sampai 100`
+      error: `${label} harus antara 0 sampai 100 (saat ini: "${teks}")`
     };
   }
   return { ok: true, value: Math.round(num * 10) / 10 };
@@ -574,7 +571,7 @@ function parseNilaiSel(raw, label) {
 
 export async function parseNilaiExcelFile(
   file,
-  { siswaKelasMap = new Map(), bobot = { tugas: 30, uts: 30, uas: 40 } } = {}
+  { siswaKelasMap = new Map(), bobot = { tugas: 60, asas: 40 } } = {}
 ) {
   const XLSX = pastikanSheetJS();
   validasiFileExcel(file);
@@ -601,8 +598,7 @@ export async function parseNilaiExcelFile(
     const rawNis = cariKolom(raw, ['nis', 'nisn', 'nomorinduk', 'noinduk']);
     const rawNama = cariKolom(raw, ['nama', 'namasiswa', 'namalengkap']);
     const rawTugas = cariKolom(raw, ['tugas', 'nilaitugas']);
-    const rawUts = cariKolom(raw, ['uts', 'pts', 'nilaiuts', 'nilaipts']);
-    const rawUas = cariKolom(raw, ['uas', 'pas', 'nilaiuas', 'nilaipas']);
+    const rawAsas = cariKolom(raw, ['asas', 'pas', 'nilaiasas', 'nilaipas', 'asesmensumatifakhirsemester']);
 
     const nis = String(rawNis ?? '').trim();
     const namaFile = String(rawNama ?? '').trim();
@@ -612,7 +608,7 @@ export async function parseNilaiExcelFile(
       kemunculanNis.get(nis).push(barisKe);
     }
 
-    return { barisKe, nis, namaFile, rawTugas, rawUts, rawUas };
+    return { barisKe, nis, namaFile, rawTugas, rawAsas };
   });
 
   const allRows = parsed.map((row) => {
@@ -634,34 +630,29 @@ export async function parseNilaiExcelFile(
     }
 
     const cekTugas = parseNilaiSel(row.rawTugas, 'Tugas');
-    const cekUts = parseNilaiSel(row.rawUts, 'UTS');
-    const cekUas = parseNilaiSel(row.rawUas, 'UAS');
+    const cekAsas = parseNilaiSel(row.rawAsas, 'ASAS');
 
     if (!cekTugas.ok) masalah.push(cekTugas.error);
-    if (!cekUts.ok) masalah.push(cekUts.error);
-    if (!cekUas.ok) masalah.push(cekUas.error);
+    if (!cekAsas.ok) masalah.push(cekAsas.error);
 
     if (
       cekTugas.ok &&
-      cekUts.ok &&
-      cekUas.ok &&
+      cekAsas.ok &&
       cekTugas.value === null &&
-      cekUts.value === null &&
-      cekUas.value === null
+      cekAsas.value === null
     ) {
-      masalah.push('Isi minimal satu nilai (Tugas, UTS, atau UAS)');
+      masalah.push('Isi minimal satu nilai (Tugas atau ASAS)');
     }
 
     const valid = masalah.length === 0;
-    const akhir = valid ? hitungAkhirExcel(cekTugas.value, cekUts.value, cekUas.value, bobot) : null;
+    const akhir = valid ? hitungAkhirExcel(cekTugas.value, cekAsas.value, bobot) : null;
 
     return {
       barisKe: row.barisKe,
       nis: row.nis,
       nama: siswa?.nama || row.namaFile || '-',
       tugas: cekTugas.ok ? cekTugas.value : String(row.rawTugas ?? '').trim(),
-      uts: cekUts.ok ? cekUts.value : String(row.rawUts ?? '').trim(),
-      uas: cekUas.ok ? cekUas.value : String(row.rawUas ?? '').trim(),
+      asas: cekAsas.ok ? cekAsas.value : String(row.rawAsas ?? '').trim(),
       akhir,
       valid,
       alasanError: masalah.join('; ')
@@ -681,7 +672,7 @@ export function exportBackupSemuaDataExcel({
   rekapAbsenList = [],
   nilaiList = [],
   usersList = [],
-  bobot = { tugas: 30, uts: 30, uas: 40 },
+  bobot = { tugas: 60, asas: 40 },
   kkm = 75,
   tanggalHariIniStr = ''
 }) {
@@ -766,7 +757,7 @@ export function exportBackupSemuaDataExcel({
   // 6. Nilai Siswa
   tambahSheet(
     'Nilai Siswa',
-    ['NIS', 'Nama Siswa', 'Kelas', 'Mata Pelajaran', 'Semester', 'Tugas', 'UTS', 'UAS', 'Nilai Akhir'],
+    ['NIS', 'Nama Siswa', 'Kelas', 'Mata Pelajaran', 'Semester', 'Tugas', 'ASAS', 'Nilai Akhir'],
     nilaiList.map((n) => [
       n.nis || '',
       siswaMap.get(n.nis)?.nama || '-',
@@ -774,8 +765,7 @@ export function exportBackupSemuaDataExcel({
       n.mapel || '',
       n.semester || '',
       n.tugas ?? '-',
-      n.uts ?? '-',
-      n.uas ?? '-',
+      n.asas ?? '-',
       n.akhir ?? '-'
     ])
   );
@@ -799,9 +789,8 @@ export function exportBackupSemuaDataExcel({
   tambahSheet('Pengaturan', ['Pengaturan', 'Nilai'], [
     ['Nama Aplikasi', APP_NAME],
     ['Nama Sekolah', SEKOLAH],
-    ['Bobot Tugas (%)', bobot?.tugas ?? 30],
-    ['Bobot UTS (%)', bobot?.uts ?? 30],
-    ['Bobot UAS (%)', bobot?.uas ?? 40],
+    ['Bobot Tugas (%)', bobot?.tugas ?? 60],
+    ['Bobot ASAS (%)', bobot?.asas ?? 40],
     ['KKM Sekolah', kkm ?? 75]
   ]);
 

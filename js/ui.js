@@ -38,7 +38,6 @@ let daftarAkun = [];
 let akunSudahDimuat = false;
 let profilPengguna = null;
 let menuAktif = 'absen';
-let adminTabAktif = 'siswa';
 let previewImportState = null;
 const menuChangeCallbacks = [];
 const rekapPerluRefresh = { absen: true, nilai: true };
@@ -47,7 +46,11 @@ const JUDUL_HALAMAN_HP = {
   absen: `${APP_SHORT_NAME} · Absen Siswa`,
   nilai: `${APP_SHORT_NAME} · Input Nilai`,
   rekap: `${APP_SHORT_NAME} · Rekap & Excel`,
-  siswa: `${APP_SHORT_NAME} · Data Siswa`,
+  data: `${APP_SHORT_NAME} · Data Sekolah`,
+  'data-siswa': `${APP_SHORT_NAME} · Data Siswa`,
+  'data-akademik': `${APP_SHORT_NAME} · Kelas & Mapel`,
+  'data-akun': `${APP_SHORT_NAME} · Akun Guru`,
+  'data-cadangan': `${APP_SHORT_NAME} · Cadangan Data`,
   panduan: `${APP_SHORT_NAME} · Panduan Guru`
 };
 
@@ -338,16 +341,28 @@ export function terapkanTampilanPeran() {
     bottomNav.classList.toggle('is-two-cols', isWali);
   }
 
-  const adminTabs = document.getElementById('admin-data-tabs');
-  const adminBackupBar = document.getElementById('admin-backup-bar');
+  const sidebarDataLabel = document.getElementById('sidebar-data-label');
+  const sidebarDataSubmenu = document.getElementById('sidebar-data-submenu');
+  const siswaBackBar = document.getElementById('siswa-back-bar');
   const adminExcelControls = document.getElementById('admin-excel-controls');
   const btnTambahSiswa = document.getElementById('btn-tambah-siswa');
-  const btnTambahAkun = document.getElementById('btn-tambah-akun');
   const descEl = document.getElementById('siswa-page-desc');
 
-  if (adminTabs) adminTabs.hidden = !adminMode;
-  if (adminBackupBar) adminBackupBar.hidden = !adminMode;
-  if (adminExcelControls) adminExcelControls.hidden = !adminMode;
+  if (sidebarDataLabel) {
+    sidebarDataLabel.textContent = adminMode ? 'Data Sekolah' : 'Data Siswa';
+  }
+  if (sidebarDataSubmenu) {
+    sidebarDataSubmenu.hidden = !adminMode;
+  }
+  if (siswaBackBar) {
+    siswaBackBar.hidden = !adminMode;
+  }
+  if (adminExcelControls) {
+    adminExcelControls.hidden = !adminMode;
+  }
+  if (btnTambahSiswa) {
+    btnTambahSiswa.hidden = !adminMode;
+  }
 
   document.querySelectorAll('[data-guide-menu]').forEach((btn) => {
     const target = btn.dataset.guideMenu;
@@ -359,38 +374,60 @@ export function terapkanTampilanPeran() {
   });
 
   if (!adminMode) {
-    adminTabAktif = 'siswa';
-    if (btnTambahSiswa) btnTambahSiswa.hidden = true;
-    if (btnTambahAkun) btnTambahAkun.hidden = true;
-    const panelSiswa = document.getElementById('panel-data-siswa');
-    const panelAkademik = document.getElementById('panel-data-akademik');
-    const panelAkun = document.getElementById('panel-data-akun');
-    if (panelSiswa) panelSiswa.hidden = false;
-    if (panelAkademik) panelAkademik.hidden = true;
-    if (panelAkun) panelAkun.hidden = true;
     if (descEl) {
       descEl.textContent = isWali
         ? `Daftar siswa di kelas perwalian Anda (${profilPengguna?.waliKelas || '-'}).`
         : 'Daftar siswa di kelas yang Anda ajar.';
     }
-  } else {
-    if (descEl) {
-      descEl.textContent =
-        'Kelola data siswa, unggah Excel dengan pratinjau, atur kelas & mapel, serta kelola akun guru.';
-    }
-    aturTabAdmin(adminTabAktif);
+  } else if (descEl) {
+    descEl.textContent =
+      'Tambah siswa satu per satu, unduh template, atau unggah daftar siswa dari file Excel.';
   }
 }
 
 export function aturMenuAktif(menu) {
+  const adminMode = isAdmin();
+  if (menu === 'siswa') {
+    menu = 'data-siswa';
+  }
   if (isWaliKelas() && (menu === 'absen' || menu === 'nilai')) {
     menu = 'rekap';
   }
+  if (
+    !adminMode &&
+    (menu === 'data' ||
+      menu === 'data-akademik' ||
+      menu === 'data-akun' ||
+      menu === 'data-cadangan')
+  ) {
+    menu = 'data-siswa';
+  }
+
   menuAktif = menu;
 
   document.querySelectorAll('[data-menu]').forEach((btn) => {
-    const aktif = btn.dataset.menu === menu;
+    const target = btn.dataset.menu;
+    const isBottomData = btn.classList.contains('bottom-nav-item') && target === 'data';
+    const isSidebarDataParent = btn.classList.contains('nav-item') && target === 'data';
+
+    let aktif = target === menu;
+    let parentAktif = false;
+
+    if (isBottomData) {
+      aktif = menu === 'data' || menu.startsWith('data-');
+    } else if (isSidebarDataParent) {
+      if (adminMode) {
+        aktif = menu === 'data' || menu === 'data-cadangan';
+        parentAktif =
+          menu === 'data-siswa' || menu === 'data-akademik' || menu === 'data-akun';
+      } else {
+        aktif = menu === 'data-siswa';
+      }
+    }
+
     btn.classList.toggle('is-active', aktif);
+    btn.classList.toggle('is-parent-active', parentAktif);
+
     if (aktif) {
       btn.setAttribute('aria-current', 'page');
     } else {
@@ -402,7 +439,11 @@ export function aturMenuAktif(menu) {
     absen: document.getElementById('halaman-absen'),
     nilai: document.getElementById('halaman-nilai'),
     rekap: document.getElementById('halaman-rekap'),
-    siswa: document.getElementById('halaman-siswa'),
+    data: document.getElementById('halaman-data-sekolah'),
+    'data-siswa': document.getElementById('halaman-siswa'),
+    'data-akademik': document.getElementById('halaman-akademik'),
+    'data-akun': document.getElementById('halaman-akun'),
+    'data-cadangan': document.getElementById('halaman-cadangan'),
     panduan: document.getElementById('halaman-panduan')
   };
 
@@ -412,7 +453,19 @@ export function aturMenuAktif(menu) {
 
   const mobileTitle = document.getElementById('mobile-page-title');
   if (mobileTitle) {
-    mobileTitle.textContent = JUDUL_HALAMAN_HP[menu] || APP_NAME;
+    if (!adminMode && menu === 'data-siswa') {
+      mobileTitle.textContent = JUDUL_HALAMAN_HP['data-siswa'];
+    } else {
+      mobileTitle.textContent = JUDUL_HALAMAN_HP[menu] || APP_NAME;
+    }
+  }
+
+  if (menu === 'data-siswa') {
+    muatDataSiswa();
+  } else if (menu === 'data-akademik' && adminMode) {
+    muatDataKelasDanMapel().then(() => renderHalamanAkademik());
+  } else if (menu === 'data-akun' && adminMode) {
+    muatDaftarAkun(true);
   }
 
   menuChangeCallbacks.forEach((cb) => cb(menu));
@@ -599,7 +652,7 @@ export async function muatDataKelasDanMapel() {
       String(a.nama || '').localeCompare(String(b.nama || ''), 'id')
     );
 
-    if (isAdmin() && adminTabAktif === 'akademik') {
+    if (isAdmin() && menuAktif === 'data-akademik') {
       renderHalamanAkademik();
     }
   } catch (error) {
@@ -793,9 +846,9 @@ function bukaFormSiswa(siswaEdit = null) {
   const kelasList = daftarKelas.map((k) => k.nama || k.id);
   if (kelasList.length === 0) {
     tampilkanError(
-      'Daftar kelas masih kosong. Buat minimal 1 kelas terlebih dahulu di tab "Kelas & Mapel".'
+      'Daftar kelas masih kosong. Buat minimal 1 kelas terlebih dahulu di halaman "Kelas & Mapel".'
     );
-    aturTabAdmin('akademik');
+    aturMenuAktif('data-akademik');
     return;
   }
 
@@ -2241,44 +2294,6 @@ function renderDaftarAkun() {
   });
 }
 
-function aturTabAdmin(tab) {
-  adminTabAktif = tab;
-  const tabSiswa = document.getElementById('tab-admin-siswa');
-  const tabAkademik = document.getElementById('tab-admin-akademik');
-  const tabAkun = document.getElementById('tab-admin-akun');
-  const panelSiswa = document.getElementById('panel-data-siswa');
-  const panelAkademik = document.getElementById('panel-data-akademik');
-  const panelAkun = document.getElementById('panel-data-akun');
-  const btnTambahSiswa = document.getElementById('btn-tambah-siswa');
-  const btnTambahAkun = document.getElementById('btn-tambah-akun');
-
-  if (tabSiswa) {
-    tabSiswa.classList.toggle('is-active', tab === 'siswa');
-    tabSiswa.setAttribute('aria-selected', String(tab === 'siswa'));
-  }
-  if (tabAkademik) {
-    tabAkademik.classList.toggle('is-active', tab === 'akademik');
-    tabAkademik.setAttribute('aria-selected', String(tab === 'akademik'));
-  }
-  if (tabAkun) {
-    tabAkun.classList.toggle('is-active', tab === 'akun');
-    tabAkun.setAttribute('aria-selected', String(tab === 'akun'));
-  }
-
-  if (panelSiswa) panelSiswa.hidden = tab !== 'siswa';
-  if (panelAkademik) panelAkademik.hidden = tab !== 'akademik';
-  if (panelAkun) panelAkun.hidden = tab !== 'akun';
-
-  if (btnTambahSiswa) btnTambahSiswa.hidden = !isAdmin() || tab !== 'siswa';
-  if (btnTambahAkun) btnTambahAkun.hidden = !isAdmin() || tab !== 'akun';
-
-  if (tab === 'akademik' && isAdmin()) {
-    renderHalamanAkademik();
-  } else if (tab === 'akun' && isAdmin()) {
-    muatDaftarAkun();
-  }
-}
-
 let sedangBackupExcel = false;
 
 function renderProgresBackup(langkahList, selesaiCount, teksStatus, hasilAkhir = null) {
@@ -2368,7 +2383,7 @@ async function cadangkanSemuaDataExcel() {
   let rekapAbsenList = [];
   let nilaiList = [];
   let usersList = [];
-  let bobot = { tugas: 30, uts: 30, uas: 40 };
+  let bobot = { tugas: 60, asas: 40 };
   let kkm = 75;
 
   tampilkanInfo('Proses ini bisa memakan waktu beberapa menit, jangan tutup halaman.');
@@ -2462,7 +2477,22 @@ async function cadangkanSemuaDataExcel() {
         getDoc(doc(db, 'pengaturan', 'bobotNilai')),
         getDoc(doc(db, 'pengaturan', 'kkm'))
       ]);
-      if (bobotSnap.exists()) bobot = bobotSnap.data();
+      if (bobotSnap.exists()) {
+        const d = bobotSnap.data() || {};
+        const hanyaFieldBaru = Object.keys(d).every((k) =>
+          ['tugas', 'asas', 'updatedAt'].includes(k)
+        );
+        if (
+          hanyaFieldBaru &&
+          typeof d.tugas === 'number' &&
+          typeof d.asas === 'number' &&
+          d.tugas >= 0 &&
+          d.asas >= 0 &&
+          d.tugas + d.asas === 100
+        ) {
+          bobot = { tugas: d.tugas, asas: d.asas };
+        }
+      }
       if (kkmSnap.exists()) kkm = kkmSnap.data().kkm ?? 75;
       return 'Berhasil';
     });
@@ -2530,13 +2560,14 @@ async function cadangkanSemuaDataExcel() {
 
 export function initHalamanSiswa() {
   document.getElementById('btn-tambah-siswa')?.addEventListener('click', () => bukaFormSiswa(null));
+  document
+    .getElementById('btn-tambah-kelas-top')
+    ?.addEventListener('click', () => bukaFormKelas(null));
+  document
+    .getElementById('btn-tambah-mapel-top')
+    ?.addEventListener('click', () => bukaFormMapel(null));
   document.getElementById('btn-tambah-akun')?.addEventListener('click', () => bukaFormAkun(null));
   document.getElementById('btn-cadangkan-excel')?.addEventListener('click', cadangkanSemuaDataExcel);
-  document.getElementById('tab-admin-siswa')?.addEventListener('click', () => aturTabAdmin('siswa'));
-  document
-    .getElementById('tab-admin-akademik')
-    ?.addEventListener('click', () => aturTabAdmin('akademik'));
-  document.getElementById('tab-admin-akun')?.addEventListener('click', () => aturTabAdmin('akun'));
   document.getElementById('siswa-cari')?.addEventListener('input', renderHalamanSiswa);
   document.getElementById('siswa-filter-kelas')?.addEventListener('change', renderHalamanSiswa);
 
