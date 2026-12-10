@@ -27,6 +27,10 @@ import {
   getPeranPengguna,
   getKelasYangDiizinkan,
   getMapelYangDiizinkan,
+  getMapelInputDiizinkan,
+  getKelasPerwalian,
+  punyaKelasPerwalian,
+  adalahWaliSaja,
   isAdmin,
   tampilkanSukses,
   tampilkanError,
@@ -664,15 +668,33 @@ function sinkronDropdownMapelRekap() {
   if (!select) return;
 
   const prev = select.value;
-  const mapelDiizinkan = getMapelYangDiizinkan();
-  const mapelSet = new Set([
-    ...cacheNilai.map((n) => n.mapel).filter(Boolean),
-    ...getDaftarMapelMaster().map((m) => m.nama).filter(Boolean)
-  ]);
-  if (Array.isArray(mapelDiizinkan)) {
-    mapelDiizinkan.forEach((m) => mapelSet.add(m));
+  const kelasDipilih = document.getElementById('rekap-nilai-kelas')?.value || '';
+  const waliKelas = getKelasPerwalian();
+  const mapelInput = getMapelInputDiizinkan();
+  const bolehSemuaMapel =
+    isAdmin() ||
+    adalahWaliSaja() ||
+    (punyaKelasPerwalian() && (!kelasDipilih || kelasDipilih === waliKelas));
+
+  const mapelSet = new Set();
+  if (bolehSemuaMapel) {
+    cacheNilai.forEach((n) => {
+      if (n.mapel) mapelSet.add(n.mapel);
+    });
+    getDaftarMapelMaster().forEach((m) => {
+      if (m.nama) mapelSet.add(m.nama);
+    });
+    if (Array.isArray(mapelInput)) {
+      mapelInput.forEach((m) => mapelSet.add(m));
+    }
+  } else {
+    const daftarGuru = Array.isArray(mapelInput) ? mapelInput : [];
+    daftarGuru.forEach((m) => mapelSet.add(m));
   }
-  const mapelList = Array.from(mapelSet).sort((a, b) => a.localeCompare(b, 'id'));
+
+  const mapelList = Array.from(mapelSet)
+    .filter(Boolean)
+    .sort((a, b) => a.localeCompare(b, 'id'));
 
   select.innerHTML = '<option value="">Semua Mata Pelajaran</option>';
   mapelList.forEach((m) => {
@@ -684,6 +706,8 @@ function sinkronDropdownMapelRekap() {
 
   if (prev && mapelList.includes(prev)) {
     select.value = prev;
+  } else {
+    select.value = '';
   }
 }
 
@@ -723,13 +747,14 @@ async function muatDataRekapNilai(paksaMuatUlang = false) {
     if (role === 'admin') {
       const snap = await getDocs(collection(db, 'nilai'));
       snap.forEach((d) => cacheNilai.push({ id: d.id, ...d.data() }));
-    } else if (role === 'wali_kelas' && kelasDiizinkan.length > 0) {
+    } else if (adalahWaliSaja() && kelasDiizinkan.length > 0) {
       const snap = await getDocs(
         query(collection(db, 'nilai'), where('kelas', '==', kelasDiizinkan[0]))
       );
       snap.forEach((d) => cacheNilai.push({ id: d.id, ...d.data() }));
     } else if (role === 'guru') {
       const profil = getProfilPengguna();
+      const waliKelas = getKelasPerwalian(profil);
       const mapelRules = Array.isArray(profil?.mapelDiampu)
         ? profil.mapelDiampu
         : Array.isArray(mapelDiizinkan)
@@ -738,28 +763,34 @@ async function muatDataRekapNilai(paksaMuatUlang = false) {
       const kelasUnik = Array.from(new Set((kelasDiizinkan || []).filter(Boolean)));
       const mapelUnik = Array.from(new Set(mapelRules.filter(Boolean)));
 
-      if (kelasUnik.length > 0 && mapelUnik.length > 0) {
+      if (kelasUnik.length > 0) {
         const daftarQuery = [];
         kelasUnik.forEach((kelas) => {
-          mapelUnik.forEach((mapel) => {
-            daftarQuery.push(
-              getDocs(
-                query(
-                  collection(db, 'nilai'),
-                  where('kelas', '==', kelas),
-                  where('mapel', '==', mapel)
+          if (waliKelas && kelas === waliKelas) {
+            daftarQuery.push(getDocs(query(collection(db, 'nilai'), where('kelas', '==', kelas))));
+          } else {
+            mapelUnik.forEach((mapel) => {
+              daftarQuery.push(
+                getDocs(
+                  query(
+                    collection(db, 'nilai'),
+                    where('kelas', '==', kelas),
+                    where('mapel', '==', mapel)
+                  )
                 )
-              )
-            );
-          });
+              );
+            });
+          }
         });
 
-        const snaps = await Promise.all(daftarQuery);
-        const nilaiMap = new Map();
-        snaps.forEach((snap) => {
-          snap.forEach((d) => nilaiMap.set(d.id, { id: d.id, ...d.data() }));
-        });
-        cacheNilai = Array.from(nilaiMap.values());
+        if (daftarQuery.length > 0) {
+          const snaps = await Promise.all(daftarQuery);
+          const nilaiMap = new Map();
+          snaps.forEach((snap) => {
+            snap.forEach((d) => nilaiMap.set(d.id, { id: d.id, ...d.data() }));
+          });
+          cacheNilai = Array.from(nilaiMap.values());
+        }
       }
     }
     nilaiRekapSudahDimuat = true;
@@ -1167,7 +1198,10 @@ export function initHalamanRekap() {
   document.getElementById('rekap-absen-tahun')?.addEventListener('change', () => muatDataRekapAbsen());
 
   // Filter Rekap Nilai
-  document.getElementById('rekap-nilai-kelas')?.addEventListener('change', renderRekapNilai);
+  document.getElementById('rekap-nilai-kelas')?.addEventListener('change', () => {
+    sinkronDropdownMapelRekap();
+    renderRekapNilai();
+  });
   document.getElementById('rekap-nilai-mapel')?.addEventListener('change', renderRekapNilai);
   document.getElementById('rekap-nilai-semester')?.addEventListener('change', renderRekapNilai);
   document.getElementById('rekap-nilai-urut')?.addEventListener('change', renderRekapNilai);

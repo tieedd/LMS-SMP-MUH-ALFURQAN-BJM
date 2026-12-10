@@ -55,7 +55,7 @@ service cloud.firestore {
     }
 
     function isWaliKelas() {
-      return hasActiveProfile() && myProfile().role == 'wali_kelas';
+      return hasActiveProfile() && myProfile().role in ['guru', 'wali_kelas'] && myProfile().waliKelas != '';
     }
 
     function kelasExists(kelasId) {
@@ -101,6 +101,11 @@ service cloud.firestore {
         isValidStringList(data.kelasDiampu, 20, 20) &&
         isValidStringList(data.mapelDiampu, 20, 60) &&
         data.waliKelas is string && data.waliKelas.size() <= 20 &&
+        (
+          data.role == 'admin' ||
+          (data.role == 'guru' && (data.waliKelas == '' || isValidId(data.waliKelas))) ||
+          (data.role == 'wali_kelas' && data.waliKelas.size() >= 1 && isValidId(data.waliKelas))
+        ) &&
         data.aktif is bool &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -117,7 +122,7 @@ service cloud.firestore {
         isValidStringList(data.mapelDiampu, 20, 60) &&
         data.waliKelas is string && data.waliKelas.size() <= 20 &&
         (
-          (data.role == 'guru' && data.kelasDiampu.size() >= 1 && data.mapelDiampu.size() >= 1) ||
+          (data.role == 'guru' && data.kelasDiampu.size() >= 1 && data.mapelDiampu.size() >= 1 && (data.waliKelas == '' || isValidId(data.waliKelas))) ||
           (data.role == 'wali_kelas' && data.waliKelas.size() >= 1 && isValidId(data.waliKelas))
         ) &&
         data.createdAt is timestamp &&

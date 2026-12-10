@@ -22,8 +22,8 @@ import {
   escapeHtml,
   getDaftarSiswa,
   getDaftarMapelMaster,
-  getKelasYangDiizinkan,
-  getMapelYangDiizinkan,
+  getKelasInputDiizinkan,
+  getMapelInputDiizinkan,
   isAdmin,
   isGuru,
   tampilkanSukses,
@@ -235,7 +235,7 @@ function sinkronkanDropdownMapelInput() {
   if (!select) return;
 
   const prev = select.value;
-  const mapelDiizinkan = getMapelYangDiizinkan();
+  const mapelDiizinkan = getMapelInputDiizinkan();
   const masterMapel = getDaftarMapelMaster().map((m) => m.nama).filter(Boolean);
 
   select.innerHTML = '';
@@ -356,8 +356,8 @@ function renderInputNilai() {
   const excelActions = document.getElementById('nilai-excel-actions');
   if (!container) return;
 
-  const kelasDiizinkan = getKelasYangDiizinkan();
-  const mapelDiizinkan = getMapelYangDiizinkan();
+  const kelasDiizinkan = getKelasInputDiizinkan();
+  const mapelDiizinkan = getMapelInputDiizinkan();
 
   if (
     (Array.isArray(kelasDiizinkan) && kelasDiizinkan.length === 0) ||
@@ -810,8 +810,8 @@ async function muatNilaiUntukFilterSaatIni(paksaMuatUlang = false) {
     return;
   }
 
-  const kelasDiizinkan = getKelasYangDiizinkan();
-  const mapelDiizinkan = getMapelYangDiizinkan();
+  const kelasDiizinkan = getKelasInputDiizinkan();
+  const mapelDiizinkan = getMapelInputDiizinkan();
   const kelas = document.getElementById('nilai-kelas')?.value || '';
   const mapel = document.getElementById('nilai-mapel')?.value || '';
 

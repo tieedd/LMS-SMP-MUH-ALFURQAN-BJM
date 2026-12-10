@@ -22,7 +22,7 @@ import {
   tanggalHariIni,
   formatTanggalIndonesia,
   getDaftarSiswa,
-  getKelasYangDiizinkan,
+  getKelasInputDiizinkan,
   isAdmin,
   tampilkanSukses,
   tampilkanSuksesBesar,
@@ -154,7 +154,7 @@ function renderDaftarAbsen() {
   const saveBar = document.getElementById('absen-save-bar');
   if (!container) return;
 
-  const kelasDiizinkan = getKelasYangDiizinkan();
+  const kelasDiizinkan = getKelasInputDiizinkan();
   if (Array.isArray(kelasDiizinkan) && kelasDiizinkan.length === 0) {
     if (saveBar) saveBar.hidden = true;
     container.innerHTML = `
@@ -360,7 +360,7 @@ export async function muatHalamanAbsen() {
   });
 
   const kelas = getKelasTerpilih();
-  const kelasDiizinkan = getKelasYangDiizinkan();
+  const kelasDiizinkan = getKelasInputDiizinkan();
   if (
     !kelas ||
     siswaList.length === 0 ||

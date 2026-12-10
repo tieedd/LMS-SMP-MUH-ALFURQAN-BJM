@@ -708,7 +708,7 @@ export function downloadTemplateGuruExcel(daftarKelas = [], daftarMapel = []) {
   const sheetData = [
     ['Nama', 'Email', 'Peran', 'Kelas Diampu', 'Mata Pelajaran', 'Kelas Perwalian'],
     ['Ibu Siti Rahmawati, S.Pd', 'siti.rahmawati@gmail.com', 'Guru', `${k1}, ${k2}`, m1, ''],
-    ['Bapak Ahmad Hidayat, M.Pd', 'ahmad.hidayat@gmail.com', 'Guru', k1, `${m1}, ${m2}`, ''],
+    ['Bapak Ahmad Hidayat, M.Pd', 'ahmad.hidayat@gmail.com', 'Guru', `${k1}, ${k2}`, `${m1}, ${m2}`, k2],
     ['Ibu Nurul Aini, S.Pd', 'nurul.aini@gmail.com', 'Wali Kelas', '', '', k1]
   ];
 
@@ -716,10 +716,10 @@ export function downloadTemplateGuruExcel(daftarKelas = [], daftarMapel = []) {
     ['Kolom', 'Aturan Pengisian', 'Contoh'],
     ['Nama', 'Wajib diisi, nama lengkap guru atau wali kelas (maks. 100 karakter).', 'Ibu Siti Rahmawati, S.Pd'],
     ['Email', 'Wajib diisi, alamat email Google aktif (Gmail/belajar.id) untuk login. Maks. 120 karakter, tidak boleh ganda.', 'siti.rahmawati@gmail.com'],
-    ['Peran', 'Isi "Guru" atau "Wali Kelas".', 'Guru'],
+    ['Peran', 'Isi "Guru" (bisa sekaligus menjadi wali kelas jika Kelas Perwalian diisi) atau "Wali Kelas" (hanya melihat rekap).', 'Guru'],
     ['Kelas Diampu', 'Wajib untuk Guru. Pisahkan dengan koma (maks. 20 kelas). Kelas baru dibuat otomatis. Kosongkan untuk Wali Kelas.', '7A, 7B, 8A'],
     ['Mata Pelajaran', 'Wajib untuk Guru. Pisahkan dengan koma (maks. 20 mapel). Mapel baru dibuat otomatis. Kosongkan untuk Wali Kelas.', 'Matematika, Informatika'],
-    ['Kelas Perwalian', 'Wajib untuk Wali Kelas (1 nama kelas). Kelas baru dibuat otomatis. Kosongkan untuk Guru.', '7A'],
+    ['Kelas Perwalian', 'Wajib untuk Wali Kelas (1 nama kelas). Isi Kelas Perwalian bila guru ini juga wali kelas. Peran tetap Guru. Kelas baru dibuat otomatis.', k1],
     ['Catatan', 'Tidak ada kata sandi di file Excel. Guru cukup tekan "Masuk dengan Akun Google" saat login pertama. Maks. 200 baris & 5 MB.', '']
   ];
 
@@ -727,7 +727,7 @@ export function downloadTemplateGuruExcel(daftarKelas = [], daftarMapel = []) {
   ws['!cols'] = [{ wch: 28 }, { wch: 28 }, { wch: 13 }, { wch: 18 }, { wch: 26 }, { wch: 16 }];
 
   const wsPetunjuk = XLSX.utils.aoa_to_sheet(petunjukData);
-  wsPetunjuk['!cols'] = [{ wch: 18 }, { wch: 82 }, { wch: 26 }];
+  wsPetunjuk['!cols'] = [{ wch: 18 }, { wch: 92 }, { wch: 26 }];
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Data Guru');
@@ -753,6 +753,7 @@ export async function parseGuruExcelFile(
   {
     existingEmailsSet = new Set(),
     existingInviteEmailsSet = new Set(),
+    existingWaliMap = new Map(),
     kelasValidList = [],
     mapelValidList = []
   } = {}
@@ -797,6 +798,8 @@ export async function parseGuruExcelFile(
   });
 
   const kemunculanEmail = new Map();
+  const kemunculanWaliKelas = new Map();
+
   const parsed = rawRows.map(({ raw, barisKe }) => {
     const rawNama = cariKolom(raw, ['nama', 'namaguru', 'namalengkap']);
     const rawEmail = cariKolom(raw, ['email', 'alamatemail', 'emailgoogle']);
@@ -836,6 +839,11 @@ export async function parseGuruExcelFile(
       kemunculanEmail.get(email).push(barisKe);
     }
 
+    if ((role === 'guru' || role === 'wali_kelas') && waliNorm) {
+      if (!kemunculanWaliKelas.has(waliNorm)) kemunculanWaliKelas.set(waliNorm, []);
+      kemunculanWaliKelas.get(waliNorm).push({ barisKe, nama });
+    }
+
     return {
       barisKe,
       nama,
@@ -844,7 +852,8 @@ export async function parseGuruExcelFile(
       rawPeran: String(rawPeran ?? '').trim(),
       kelasDiampu,
       mapelDiampu,
-      waliKelas
+      waliKelas,
+      waliNorm
     };
   });
 
@@ -852,6 +861,7 @@ export async function parseGuruExcelFile(
 
   const allRows = parsed.map((row) => {
     const masalah = [];
+    const peringatanList = [];
 
     if (!row.nama) {
       masalah.push('Kolom Nama kosong');
@@ -909,6 +919,12 @@ export async function parseGuruExcelFile(
           masalah.push(`Nama mapel "${mapelSalah}" terlalu panjang (maks. 60 karakter)`);
         }
       }
+
+      if (row.waliKelas && (!/^[a-zA-Z0-9_-]+$/.test(row.waliKelas) || row.waliKelas.length > 20)) {
+        masalah.push(
+          `Kelas Perwalian "${row.waliKelas}" hanya boleh huruf/angka/-/_ maks. 20 karakter`
+        );
+      }
     } else if (row.role === 'wali_kelas') {
       if (!row.waliKelas) {
         masalah.push('Kolom Kelas Perwalian wajib diisi untuk peran Wali Kelas');
@@ -919,18 +935,56 @@ export async function parseGuruExcelFile(
       }
     }
 
+    if (
+      (row.role === 'guru' || row.role === 'wali_kelas') &&
+      row.waliKelas &&
+      /^[a-zA-Z0-9_-]+$/.test(row.waliKelas) &&
+      row.waliKelas.length <= 20
+    ) {
+      const samaDiFile = (kemunculanWaliKelas.get(row.waliNorm) || []).filter(
+        (item) => item.barisKe !== row.barisKe
+      );
+      if (samaDiFile.length > 0) {
+        const refBaris = samaDiFile
+          .map((item) => (item.nama ? `${item.nama} (baris ${item.barisKe})` : `baris ${item.barisKe}`))
+          .join(', ');
+        peringatanList.push(
+          `Kelas perwalian ${row.waliKelas} juga diisi untuk ${refBaris} dalam file ini`
+        );
+      }
+
+      const adaDiAkun = existingWaliMap.get(row.waliNorm) || [];
+      if (adaDiAkun.length > 0) {
+        peringatanList.push(
+          `Kelas ${row.waliKelas} sudah memiliki wali kelas: ${adaDiAkun.join(', ')}`
+        );
+      }
+    }
+
+    const waliKelasHasil = row.role === 'guru' || row.role === 'wali_kelas' ? row.waliKelas : '';
+    const peranTampil =
+      row.role === 'wali_kelas'
+        ? waliKelasHasil
+          ? `Wali Kelas ${waliKelasHasil}`
+          : 'Wali Kelas'
+        : row.role === 'guru'
+        ? waliKelasHasil
+          ? `Guru · Wali Kelas ${waliKelasHasil}`
+          : 'Guru'
+        : row.rawPeran || '-';
+
     return {
       barisKe: row.barisKe,
       nama: row.nama,
       email: row.email,
       role: row.role === '__INVALID__' ? '' : row.role,
-      peranTampil:
-        row.role === 'wali_kelas' ? 'Wali Kelas' : row.role === 'guru' ? 'Guru' : row.rawPeran || '-',
+      peranTampil,
       kelasDiampu: row.role === 'guru' ? row.kelasDiampu : [],
       mapelDiampu: row.role === 'guru' ? row.mapelDiampu : [],
-      waliKelas: row.role === 'wali_kelas' ? row.waliKelas : '',
+      waliKelas: waliKelasHasil,
       valid: masalah.length === 0,
-      alasanError: masalah.join('; ')
+      alasanError: masalah.join('; '),
+      peringatan: peringatanList.join('; ')
     };
   });
 
@@ -951,7 +1005,8 @@ export async function parseGuruExcelFile(
           mapelBaruMap.set(key, m);
         }
       });
-    } else if (r.role === 'wali_kelas' && r.waliKelas) {
+    }
+    if ((r.role === 'guru' || r.role === 'wali_kelas') && r.waliKelas) {
       if (!kelasMap.has(normalisasiNamaKelas(r.waliKelas))) kelasBaruSet.add(r.waliKelas);
     }
   });
@@ -959,7 +1014,17 @@ export async function parseGuruExcelFile(
   const kelasBaruList = Array.from(kelasBaruSet).sort((a, b) => a.localeCompare(b, 'id'));
   const mapelBaruList = Array.from(mapelBaruMap.values()).sort((a, b) => a.localeCompare(b, 'id'));
 
-  return { allRows, validRows, invalidRows, kelasBaruList, mapelBaruList };
+  const peringatanWaliSet = new Set();
+  validRows.forEach((r) => {
+    if (r.peringatan) {
+      r.peringatan.split('; ').forEach((msg) => {
+        if (msg) peringatanWaliSet.add(msg);
+      });
+    }
+  });
+  const peringatanWaliList = Array.from(peringatanWaliSet);
+
+  return { allRows, validRows, invalidRows, kelasBaruList, mapelBaruList, peringatanWaliList };
 }
 
 export function exportBackupSemuaDataExcel({

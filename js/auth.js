@@ -21,6 +21,7 @@ import {
   terapkanTampilanPeran,
   setProfilPengguna,
   getPeranLabel,
+  adalahWaliSaja,
   onMenuChange,
   initHalamanSiswa,
   muatDataSiswa,
@@ -436,7 +437,7 @@ async function mulaiAplikasi() {
     terapkanTampilanPeran();
 
     await muatDataSiswa();
-    const menuAwal = profile.role === 'wali_kelas' ? 'rekap' : 'absen';
+    const menuAwal = adalahWaliSaja(profile) ? 'rekap' : 'absen';
     aturMenuAktif(menuAwal);
   });
 }

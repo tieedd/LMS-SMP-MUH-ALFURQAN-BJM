@@ -123,32 +123,80 @@ export function isGuru() {
   return getPeranPengguna() === 'guru';
 }
 
+export function adalahWaliSaja(profile = profilPengguna) {
+  return (profile?.role || getPeranPengguna()) === 'wali_kelas';
+}
+
+export function getKelasPerwalian(profile = profilPengguna) {
+  if (!profile) return '';
+  if (profile.role !== 'guru' && profile.role !== 'wali_kelas') return '';
+  return String(profile.waliKelas || '').trim();
+}
+
+export function punyaKelasPerwalian(profile = profilPengguna) {
+  return getKelasPerwalian(profile).length > 0;
+}
+
 export function isWaliKelas() {
-  return getPeranPengguna() === 'wali_kelas';
+  return punyaKelasPerwalian();
 }
 
 export function getPeranLabel(profile = profilPengguna) {
   if (!profile) return 'Guru';
   if (profile.role === 'admin') return 'Admin Sekolah';
+  const wali = String(profile.waliKelas || '').trim();
   if (profile.role === 'wali_kelas') {
-    return profile.waliKelas ? `Wali Kelas ${profile.waliKelas}` : 'Wali Kelas';
+    return wali ? `Wali Kelas ${wali}` : 'Wali Kelas';
+  }
+  if (profile.role === 'guru' && wali) {
+    return `Guru · Wali Kelas ${wali}`;
   }
   return 'Guru Mata Pelajaran';
 }
 
+// Kelas yang boleh diisi input (Absen & Nilai): hanya kelasDiampu untuk guru
+export function getKelasInputDiizinkan() {
+  if (!profilPengguna) return [];
+  if (profilPengguna.role === 'admin') return null; // null = semua kelas
+  if (profilPengguna.role === 'wali_kelas') return [];
+  return Array.isArray(profilPengguna.kelasDiampu)
+    ? Array.from(new Set(profilPengguna.kelasDiampu.filter(Boolean))).sort((a, b) =>
+        a.localeCompare(b, 'id')
+      )
+    : [];
+}
+
+// Mapel yang boleh diisi input (Nilai): hanya mapelDiampu untuk guru
+export function getMapelInputDiizinkan() {
+  if (!profilPengguna) return [];
+  if (profilPengguna.role === 'admin') return null; // null = semua mapel
+  if (profilPengguna.role === 'wali_kelas') return [];
+  return Array.isArray(profilPengguna.mapelDiampu)
+    ? Array.from(new Set(profilPengguna.mapelDiampu.filter(Boolean)))
+    : [];
+}
+
+// Kelas untuk Rekap & Daftar Siswa: gabungan kelasDiampu dan waliKelas
 export function getKelasYangDiizinkan() {
   if (!profilPengguna) return [];
   if (profilPengguna.role === 'admin') return null; // null = semua kelas
+  const wali = String(profilPengguna.waliKelas || '').trim();
   if (profilPengguna.role === 'wali_kelas') {
-    return profilPengguna.waliKelas ? [profilPengguna.waliKelas] : [];
+    return wali ? [wali] : [];
   }
-  return Array.isArray(profilPengguna.kelasDiampu) ? profilPengguna.kelasDiampu : [];
+  const gabung = new Set(
+    Array.isArray(profilPengguna.kelasDiampu)
+      ? profilPengguna.kelasDiampu.filter(Boolean)
+      : []
+  );
+  if (wali) gabung.add(wali);
+  return Array.from(gabung).sort((a, b) => a.localeCompare(b, 'id'));
 }
 
 export function getMapelYangDiizinkan() {
   if (!profilPengguna) return [];
-  if (profilPengguna.role === 'admin' || profilPengguna.role === 'wali_kelas') {
-    return null; // null = semua mapel
+  if (profilPengguna.role === 'admin' || punyaKelasPerwalian(profilPengguna)) {
+    return null; // null = semua mapel (admin, wali_kelas, atau guru dengan kelas perwalian)
   }
   return Array.isArray(profilPengguna.mapelDiampu)
     ? Array.from(new Set(profilPengguna.mapelDiampu.filter(Boolean)))
@@ -321,12 +369,12 @@ export function onMenuChange(cb) {
 
 export function terapkanTampilanPeran() {
   const role = getPeranPengguna();
-  const isWali = role === 'wali_kelas';
+  const waliSaja = adalahWaliSaja();
   const adminMode = role === 'admin';
 
   document.querySelectorAll('[data-menu]').forEach((btn) => {
     const target = btn.dataset.menu;
-    if (isWali && (target === 'absen' || target === 'nilai')) {
+    if (waliSaja && (target === 'absen' || target === 'nilai')) {
       btn.hidden = true;
     } else {
       btn.hidden = false;
@@ -335,7 +383,7 @@ export function terapkanTampilanPeran() {
 
   const bottomNav = document.getElementById('bottom-nav');
   if (bottomNav) {
-    bottomNav.classList.toggle('is-two-cols', isWali);
+    bottomNav.classList.toggle('is-two-cols', waliSaja);
   }
 
   const sidebarDataLabel = document.getElementById('sidebar-data-label');
@@ -363,7 +411,7 @@ export function terapkanTampilanPeran() {
 
   document.querySelectorAll('[data-guide-menu]').forEach((btn) => {
     const target = btn.dataset.guideMenu;
-    if (isWali && (target === 'absen' || target === 'nilai')) {
+    if (waliSaja && (target === 'absen' || target === 'nilai')) {
       btn.hidden = true;
     } else {
       btn.hidden = false;
@@ -372,9 +420,13 @@ export function terapkanTampilanPeran() {
 
   if (!adminMode) {
     if (descEl) {
-      descEl.textContent = isWali
-        ? `Daftar siswa di kelas perwalian Anda (${profilPengguna?.waliKelas || '-'}).`
-        : 'Daftar siswa di kelas yang Anda ajar.';
+      if (waliSaja) {
+        descEl.textContent = `Daftar siswa di kelas perwalian Anda (${profilPengguna?.waliKelas || '-'}).`;
+      } else if (punyaKelasPerwalian()) {
+        descEl.textContent = `Daftar siswa di kelas yang Anda ajar dan kelas perwalian Anda (${getKelasPerwalian()}).`;
+      } else {
+        descEl.textContent = 'Daftar siswa di kelas yang Anda ajar.';
+      }
     }
   } else if (descEl) {
     descEl.textContent =
@@ -387,7 +439,7 @@ export function aturMenuAktif(menu) {
   if (menu === 'siswa') {
     menu = 'data-siswa';
   }
-  if (isWaliKelas() && (menu === 'absen' || menu === 'nilai')) {
+  if (adalahWaliSaja() && (menu === 'absen' || menu === 'nilai')) {
     menu = 'rekap';
   }
   if (
@@ -534,35 +586,39 @@ export function getDaftarKelas() {
 
 export function sinkronkanDropdownKelas() {
   const kelasList = getDaftarKelas();
-  const wali = isWaliKelas();
+  const kelasInputList = isAdmin() ? kelasList : getKelasInputDiizinkan() || [];
+  const waliSaja = adalahWaliSaja();
   const selectIds = [
-    { id: 'absen-kelas', defaultLabel: 'Pilih Kelas', autoSelectFirst: true },
-    { id: 'nilai-kelas', defaultLabel: 'Pilih Kelas', autoSelectFirst: true },
+    { id: 'absen-kelas', defaultLabel: 'Pilih Kelas', autoSelectFirst: true, inputOnly: true },
+    { id: 'nilai-kelas', defaultLabel: 'Pilih Kelas', autoSelectFirst: true, inputOnly: true },
     {
       id: 'rekap-absen-kelas',
-      defaultLabel: wali ? 'Kelas Perwalian' : 'Semua Kelas',
-      autoSelectFirst: false
+      defaultLabel: waliSaja ? 'Kelas Perwalian' : 'Semua Kelas',
+      autoSelectFirst: false,
+      inputOnly: false
     },
     {
       id: 'rekap-nilai-kelas',
-      defaultLabel: wali ? 'Kelas Perwalian' : 'Semua Kelas',
-      autoSelectFirst: false
+      defaultLabel: waliSaja ? 'Kelas Perwalian' : 'Semua Kelas',
+      autoSelectFirst: false,
+      inputOnly: false
     },
     {
       id: 'siswa-filter-kelas',
-      defaultLabel: wali ? 'Kelas Perwalian' : 'Semua Kelas',
-      autoSelectFirst: false
+      defaultLabel: waliSaja ? 'Kelas Perwalian' : 'Semua Kelas',
+      autoSelectFirst: false,
+      inputOnly: false
     }
   ];
 
-  selectIds.forEach(({ id, defaultLabel, autoSelectFirst }) => {
+  selectIds.forEach(({ id, defaultLabel, autoSelectFirst, inputOnly }) => {
     const select = document.getElementById(id);
     if (!select) return;
     const prevValue = select.value;
 
     select.innerHTML = '';
 
-    if (wali && profilPengguna?.waliKelas) {
+    if (waliSaja && profilPengguna?.waliKelas) {
       const opt = document.createElement('option');
       opt.value = profilPengguna.waliKelas;
       opt.textContent = `Kelas ${profilPengguna.waliKelas}`;
@@ -572,23 +628,25 @@ export function sinkronkanDropdownKelas() {
       return;
     }
 
+    const daftarOpsi = inputOnly ? kelasInputList : kelasList;
+
     select.disabled = false;
     const optDefault = document.createElement('option');
     optDefault.value = '';
     optDefault.textContent = defaultLabel;
     select.appendChild(optDefault);
 
-    kelasList.forEach((k) => {
+    daftarOpsi.forEach((k) => {
       const opt = document.createElement('option');
       opt.value = k;
       opt.textContent = `Kelas ${k}`;
       select.appendChild(opt);
     });
 
-    if (prevValue && kelasList.includes(prevValue)) {
+    if (prevValue && daftarOpsi.includes(prevValue)) {
       select.value = prevValue;
-    } else if (autoSelectFirst && kelasList.length > 0) {
-      select.value = kelasList[0];
+    } else if (autoSelectFirst && daftarOpsi.length > 0) {
+      select.value = daftarOpsi[0];
     }
   });
 }
@@ -600,17 +658,12 @@ export async function muatDataKelasDanMapel() {
   const mapelDiampu = Array.isArray(profilPengguna?.mapelDiampu) ? profilPengguna.mapelDiampu : [];
 
   try {
-    // 1. Muat kelas
+    // 1. Muat kelas (gabungan kelasDiampu & waliKelas untuk guru/wali_kelas; query per kelas)
     const kelasMap = new Map();
     if (role === 'admin') {
       const snap = await getDocs(collection(db, 'kelas'));
       snap.forEach((d) => kelasMap.set(d.id, { id: d.id, ...d.data() }));
-    } else if (role === 'wali_kelas' && kelasDiizinkan.length > 0) {
-      const snap = await getDocs(
-        query(collection(db, 'kelas'), where('nama', '==', kelasDiizinkan[0]))
-      );
-      snap.forEach((d) => kelasMap.set(d.id, { id: d.id, ...d.data() }));
-    } else if (role === 'guru' && kelasDiizinkan.length > 0) {
+    } else if (Array.isArray(kelasDiizinkan) && kelasDiizinkan.length > 0) {
       const kelasUnik = Array.from(new Set(kelasDiizinkan.filter(Boolean)));
       const snaps = await Promise.all(
         kelasUnik.map((k) => getDocs(query(collection(db, 'kelas'), where('nama', '==', k))))
@@ -623,10 +676,13 @@ export async function muatDataKelasDanMapel() {
     kelasItems.sort((a, b) => String(a.nama || a.id).localeCompare(String(b.nama || b.id), 'id'));
     daftarKelas = kelasItems;
 
-    // 2. Muat mapel (query penuh tanpa filter hanya untuk admin; guru memakai mapelDiampu)
+    // 2. Muat mapel (query tanpa filter hanya untuk admin; pemilik kelas perwalian memakai filter >= '')
     const mapelMap = new Map();
     if (role === 'admin') {
       const snap = await getDocs(collection(db, 'mapel'));
+      snap.forEach((d) => mapelMap.set(d.id, { id: d.id, ...d.data() }));
+    } else if (punyaKelasPerwalian()) {
+      const snap = await getDocs(query(collection(db, 'mapel'), where('nama', '>=', '')));
       snap.forEach((d) => mapelMap.set(d.id, { id: d.id, ...d.data() }));
     } else if (role === 'guru') {
       const mapelUnik = Array.from(new Set(mapelDiampu.filter(Boolean)));
@@ -683,21 +739,7 @@ export async function muatDataSiswa() {
           jk: data.jk || data.jenisKelamin || 'L'
         });
       });
-    } else if (role === 'wali_kelas' && kelasDiizinkan.length > 0) {
-      const snap = await getDocs(
-        query(collection(db, 'siswa'), where('kelas', '==', kelasDiizinkan[0]))
-      );
-      snap.forEach((d) => {
-        const data = d.data();
-        siswaMap.set(d.id, {
-          id: d.id,
-          nis: d.id,
-          nama: data.nama || '',
-          kelas: data.kelas || '',
-          jk: data.jk || data.jenisKelamin || 'L'
-        });
-      });
-    } else if (role === 'guru' && kelasDiizinkan.length > 0) {
+    } else if (Array.isArray(kelasDiizinkan) && kelasDiizinkan.length > 0) {
       const kelasUnik = Array.from(new Set(kelasDiizinkan.filter(Boolean)));
       const snaps = await Promise.all(
         kelasUnik.map((k) => getDocs(query(collection(db, 'siswa'), where('kelas', '==', k))))
@@ -1245,7 +1287,7 @@ export function renderHalamanSiswa() {
         <h2 class="empty-title">Penugasan Kelas Belum Diatur</h2>
         <p class="empty-desc">
           ${
-            isWaliKelas()
+            adalahWaliSaja()
               ? `Kelas perwalian Anda belum diatur. Silakan hubungi Admin ${escapeHtml(SEKOLAH)}.`
               : `Anda belum ditugaskan ke kelas mana pun. Silakan hubungi Admin ${escapeHtml(SEKOLAH)}.`
           }
@@ -2004,8 +2046,9 @@ export async function renderHalamanAkademik() {
 
 function formatRingkasanTugas(akun) {
   if (akun.role === 'admin') return 'Semua kelas & semua data';
+  const wali = String(akun.waliKelas || '').trim();
   if (akun.role === 'wali_kelas') {
-    return akun.waliKelas ? `Wali Kelas ${akun.waliKelas}` : 'Kelas perwalian belum diisi';
+    return wali ? `Wali Kelas ${wali} (hanya lihat rekap)` : 'Kelas perwalian belum diisi';
   }
   const kelas =
     Array.isArray(akun.kelasDiampu) && akun.kelasDiampu.length
@@ -2015,7 +2058,8 @@ function formatRingkasanTugas(akun) {
     Array.isArray(akun.mapelDiampu) && akun.mapelDiampu.length
       ? akun.mapelDiampu.join(', ')
       : 'Belum ada mapel';
-  return `Kelas: ${kelas} · Mapel: ${mapel}`;
+  const base = `Kelas: ${kelas} · Mapel: ${mapel}`;
+  return wali ? `${base} · Wali Kelas: ${wali}` : base;
 }
 
 function pisahDaftarKoma(str) {
@@ -2023,6 +2067,83 @@ function pisahDaftarKoma(str) {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+function normalisasiKelasInput(str) {
+  return String(str || '')
+    .trim()
+    .replace(/\s+/g, '')
+    .toUpperCase();
+}
+
+function cariKonflikWaliKelas(targetKelas, { excludeUserId = '', excludeInviteId = '' } = {}) {
+  const norm = normalisasiKelasInput(targetKelas);
+  if (!norm) return [];
+
+  const namaPemilik = [];
+  const registeredEmails = new Set(
+    daftarAkun.map((a) => String(a.email || '').trim().toLowerCase()).filter(Boolean)
+  );
+
+  daftarAkun.forEach((a) => {
+    if (a.id === excludeUserId || a.aktif === false) return;
+    if (a.role !== 'guru' && a.role !== 'wali_kelas') return;
+    if (normalisasiKelasInput(a.waliKelas) === norm) {
+      namaPemilik.push(a.nama || a.email || 'Akun lain');
+    }
+  });
+
+  daftarUndanganGuru.forEach((inv) => {
+    const emailLower = String(inv.email || '').trim().toLowerCase();
+    if (inv.id === excludeInviteId || registeredEmails.has(emailLower)) return;
+    if (inv.role !== 'guru' && inv.role !== 'wali_kelas') return;
+    if (normalisasiKelasInput(inv.waliKelas) === norm) {
+      namaPemilik.push(`${inv.nama || inv.email || 'Undangan lain'} (undangan)`);
+    }
+  });
+
+  return Array.from(new Set(namaPemilik));
+}
+
+function buatMapWaliKelasExisting() {
+  const map = new Map();
+  const registeredEmails = new Set(
+    daftarAkun.map((a) => String(a.email || '').trim().toLowerCase()).filter(Boolean)
+  );
+
+  function tambah(kelasRaw, label) {
+    const norm = normalisasiKelasInput(kelasRaw);
+    if (!norm || !label) return;
+    if (!map.has(norm)) map.set(norm, []);
+    const arr = map.get(norm);
+    if (!arr.includes(label)) arr.push(label);
+  }
+
+  daftarAkun.forEach((a) => {
+    if (a.aktif === false) return;
+    if (a.role !== 'guru' && a.role !== 'wali_kelas') return;
+    tambah(a.waliKelas, a.nama || a.email);
+  });
+
+  daftarUndanganGuru.forEach((inv) => {
+    const emailLower = String(inv.email || '').trim().toLowerCase();
+    if (registeredEmails.has(emailLower)) return;
+    if (inv.role !== 'guru' && inv.role !== 'wali_kelas') return;
+    tambah(inv.waliKelas, `${inv.nama || inv.email} (undangan)`);
+  });
+
+  return map;
+}
+
+function renderBadgePeran(akun) {
+  const label = getPeranLabel(akun);
+  if (akun.role === 'admin') {
+    return `<span class="status-badge status-badge--ok">${escapeHtml(label)}</span>`;
+  }
+  if (akun.role === 'wali_kelas' || (akun.role === 'guru' && String(akun.waliKelas || '').trim())) {
+    return `<span class="status-badge status-badge--info">${escapeHtml(label)}</span>`;
+  }
+  return `<span class="status-badge status-badge--muted">${escapeHtml(label)}</span>`;
 }
 
 function bukaFormAkun(akunEdit = null) {
@@ -2072,6 +2193,8 @@ function bukaFormAkun(akunEdit = null) {
     )
     .join('');
 
+  const labelSimpanAwal = isEdit ? 'Simpan Perubahan' : 'Buat Akun Guru';
+
   form.innerHTML = `
     <div class="form-group">
       <label for="modal-akun-nama" class="form-label">Nama Lengkap Guru / Staf</label>
@@ -2120,7 +2243,7 @@ function bukaFormAkun(akunEdit = null) {
           Guru (Input Nilai Mapel &amp; Absen Kelas)
         </option>
         <option value="wali_kelas" ${akunEdit?.role === 'wali_kelas' ? 'selected' : ''}>
-          Wali Kelas (Lihat Rekap Kelasnya)
+          Wali Kelas (hanya melihat rekap)
         </option>
         <option value="admin" ${akunEdit?.role === 'admin' ? 'selected' : ''}>
           Admin (Kelola Semua Data &amp; Akun)
@@ -2155,15 +2278,17 @@ function bukaFormAkun(akunEdit = null) {
     </div>
 
     <div id="wrap-akun-wali" class="form-group" hidden>
-      <label for="modal-akun-walikelas" class="form-label">Kelas Perwalian</label>
+      <label for="modal-akun-walikelas" id="label-akun-walikelas" class="form-label">Kelas Perwalian</label>
       <input
         type="text"
         id="modal-akun-walikelas"
         class="form-input"
-        placeholder="Contoh: 7A"
+        placeholder="Contoh: 7A (huruf besar tanpa spasi, maks. 20 karakter)"
         maxlength="20"
         value="${escapeHtml(akunEdit?.waliKelas || '')}"
       />
+      <p id="hint-akun-walikelas" class="section-hint" style="margin:6px 0 0; font-size:13px;"></p>
+      <div id="modal-akun-wali-warning" class="alert-banner alert-banner--warning" style="margin-top:8px" hidden></div>
     </div>
 
     ${
@@ -2181,7 +2306,7 @@ function bukaFormAkun(akunEdit = null) {
     <div class="modal-footer">
       <button type="button" id="btn-batal-akun" class="btn btn-secondary">Batal</button>
       <button type="submit" id="btn-simpan-akun" class="btn btn-primary">
-        ${isEdit ? 'Simpan Perubahan' : 'Buat Akun Guru'}
+        ${labelSimpanAwal}
       </button>
     </div>
   `;
@@ -2189,14 +2314,53 @@ function bukaFormAkun(akunEdit = null) {
   const roleSelect = form.querySelector('#modal-akun-role');
   const wrapGuru = form.querySelector('#wrap-akun-guru');
   const wrapWali = form.querySelector('#wrap-akun-wali');
+  const labelWali = form.querySelector('#label-akun-walikelas');
+  const inputWali = form.querySelector('#modal-akun-walikelas');
+  const hintWali = form.querySelector('#hint-akun-walikelas');
+  const warnWaliBox = form.querySelector('#modal-akun-wali-warning');
+  const submitBtn = form.querySelector('#btn-simpan-akun');
+  let confirmedWaliConflict = '';
+
+  function perbaruiPeringatanWali() {
+    confirmedWaliConflict = '';
+    submitBtn.textContent = labelSimpanAwal;
+    const r = roleSelect.value;
+    const waliNorm = normalisasiKelasInput(inputWali.value);
+    if ((r !== 'guru' && r !== 'wali_kelas') || !waliNorm) {
+      warnWaliBox.hidden = true;
+      warnWaliBox.textContent = '';
+      return;
+    }
+    const konflik = cariKonflikWaliKelas(waliNorm, {
+      excludeUserId: isEdit ? akunEdit.id : ''
+    });
+    if (konflik.length > 0) {
+      warnWaliBox.textContent = `Kelas ${waliNorm} sudah memiliki wali kelas: ${konflik.join(', ')}.`;
+      warnWaliBox.hidden = false;
+    } else {
+      warnWaliBox.hidden = true;
+      warnWaliBox.textContent = '';
+    }
+  }
 
   function perbaruiBagianPeran() {
     const r = roleSelect.value;
     wrapGuru.hidden = r !== 'guru';
-    wrapWali.hidden = r !== 'wali_kelas';
+    wrapWali.hidden = r !== 'guru' && r !== 'wali_kelas';
+    if (r === 'guru') {
+      labelWali.textContent = 'Kelas Perwalian (Opsional — isi jika guru ini juga wali kelas)';
+      hintWali.textContent =
+        "Wali kelas bisa melihat rekap kelas ini. Centang juga di 'Kelas yang Diajar' jika beliau perlu mengisi absen atau nilai di kelas tersebut.";
+    } else if (r === 'wali_kelas') {
+      labelWali.textContent = 'Kelas Perwalian (Wajib)';
+      hintWali.textContent =
+        'Wali kelas hanya melihat rekap absen, rekap nilai, dan daftar siswa di kelas ini.';
+    }
+    perbaruiPeringatanWali();
   }
   perbaruiBagianPeran();
   roleSelect.addEventListener('change', perbaruiBagianPeran);
+  inputWali.addEventListener('input', perbaruiPeringatanWali);
   form.querySelector('#btn-batal-akun').addEventListener('click', tutupModal);
 
   form.addEventListener('submit', async (e) => {
@@ -2207,25 +2371,23 @@ function bukaFormAkun(akunEdit = null) {
     const role = roleSelect.value;
 
     const checkedKelas = Array.from(form.querySelectorAll('input[name="akun-kelas-cb"]:checked')).map(
-      (cb) => cb.value
+      (cb) => normalisasiKelasInput(cb.value)
     );
     const extraKelas = pisahDaftarKoma(form.querySelector('#modal-akun-kelas-extra')?.value).map((k) =>
-      k.toUpperCase()
+      normalisasiKelasInput(k)
     );
     const kelasDiampu =
-      role === 'guru' ? Array.from(new Set([...checkedKelas, ...extraKelas])).slice(0, 20) : [];
+      role === 'guru' ? Array.from(new Set([...checkedKelas, ...extraKelas].filter(Boolean))) : [];
 
     const checkedMapel = Array.from(form.querySelectorAll('input[name="akun-mapel-cb"]:checked')).map(
-      (cb) => cb.value
+      (cb) => cb.value.trim()
     );
     const extraMapel = pisahDaftarKoma(form.querySelector('#modal-akun-mapel-extra')?.value);
     const mapelDiampu =
-      role === 'guru' ? Array.from(new Set([...checkedMapel, ...extraMapel])).slice(0, 20) : [];
+      role === 'guru' ? Array.from(new Set([...checkedMapel, ...extraMapel].filter(Boolean))) : [];
 
     const waliKelas =
-      role === 'wali_kelas'
-        ? (form.querySelector('#modal-akun-walikelas')?.value || '').trim().toUpperCase()
-        : '';
+      role === 'guru' || role === 'wali_kelas' ? normalisasiKelasInput(inputWali?.value) : '';
 
     const aktif = isEdit ? form.querySelector('#modal-akun-aktif').value === 'true' : true;
 
@@ -2233,22 +2395,98 @@ function bukaFormAkun(akunEdit = null) {
       tampilkanError('Nama dan alamat email wajib diisi.');
       return;
     }
-    if (role === 'guru' && (kelasDiampu.length === 0 || mapelDiampu.length === 0)) {
-      tampilkanError('Untuk peran Guru, pilih minimal 1 kelas yang diajar dan 1 mata pelajaran.');
-      return;
+    if (role === 'guru') {
+      if (kelasDiampu.length === 0 || mapelDiampu.length === 0) {
+        tampilkanError('Untuk peran Guru, pilih minimal 1 kelas yang diajar dan 1 mata pelajaran.');
+        return;
+      }
+      if (kelasDiampu.length > 20 || mapelDiampu.length > 20) {
+        tampilkanError('Maksimal 20 kelas dan 20 mata pelajaran per guru.');
+        return;
+      }
+      if (kelasDiampu.some((k) => !/^[a-zA-Z0-9_-]+$/.test(k) || k.length > 20)) {
+        tampilkanError('Nama kelas hanya boleh huruf besar/angka/-/_ tanpa spasi, maksimal 20 karakter.');
+        return;
+      }
+      if (mapelDiampu.some((m) => m.length > 60)) {
+        tampilkanError('Nama mata pelajaran maksimal 60 karakter.');
+        return;
+      }
     }
     if (role === 'wali_kelas' && !waliKelas) {
       tampilkanError('Untuk peran Wali Kelas, isi nama kelas perwalian (misal: 7A).');
       return;
     }
+    if (waliKelas && (!/^[a-zA-Z0-9_-]+$/.test(waliKelas) || waliKelas.length > 20)) {
+      tampilkanError(
+        'Nama kelas perwalian hanya boleh huruf besar/angka/-/_ tanpa spasi, maksimal 20 karakter.'
+      );
+      return;
+    }
 
-    const submitBtn = form.querySelector('#btn-simpan-akun');
+    if (waliKelas) {
+      const konflik = cariKonflikWaliKelas(waliKelas, {
+        excludeUserId: isEdit ? akunEdit.id : ''
+      });
+      if (konflik.length > 0 && confirmedWaliConflict !== waliKelas) {
+        confirmedWaliConflict = waliKelas;
+        warnWaliBox.textContent = `Kelas ${waliKelas} sudah memiliki wali kelas: ${konflik.join(
+          ', '
+        )}. Tetap simpan?`;
+        warnWaliBox.hidden = false;
+        submitBtn.textContent = 'Ya, Tetap Simpan';
+        warnWaliBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        return;
+      }
+    }
+
     submitBtn.disabled = true;
     submitBtn.textContent = 'Menyimpan...';
 
     const { db } = getFirebaseServices();
 
     try {
+      // Buat kelas & mapel baru secara otomatis jika admin mengetikkan nama baru
+      const kelasAdaSet = new Set(
+        daftarKelas.map((k) => normalisasiKelasInput(k.nama || k.id)).filter(Boolean)
+      );
+      const mapelAdaSet = new Set(
+        daftarMapel.map((m) => String(m.nama || '').trim().toLowerCase()).filter(Boolean)
+      );
+      const kelasTarget =
+        role === 'guru'
+          ? Array.from(new Set([...kelasDiampu, ...(waliKelas ? [waliKelas] : [])]))
+          : role === 'wali_kelas'
+          ? [waliKelas]
+          : [];
+      const kelasBaru = kelasTarget.filter((k) => k && !kelasAdaSet.has(normalisasiKelasInput(k)));
+      const mapelBaru =
+        role === 'guru'
+          ? mapelDiampu.filter((m) => m && !mapelAdaSet.has(m.toLowerCase()))
+          : [];
+
+      if (kelasBaru.length > 0 || mapelBaru.length > 0) {
+        const batchMaster = writeBatch(db);
+        kelasBaru.forEach((k) => {
+          batchMaster.set(doc(db, 'kelas', k), {
+            nama: k,
+            waliKelas: '',
+            tahunAjaran: '2026/2027',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          });
+        });
+        mapelBaru.forEach((m) => {
+          const mapelId = buatIdAman(m.toLowerCase()) || `mapel_${Date.now()}`;
+          batchMaster.set(doc(db, 'mapel', mapelId), {
+            nama: m,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          });
+        });
+        await batchMaster.commit();
+      }
+
       if (isEdit) {
         await updateDoc(doc(db, 'users', akunEdit.id), {
           nama,
@@ -2279,10 +2517,11 @@ function bukaFormAkun(akunEdit = null) {
         );
       }
       tutupModal();
-      await muatDaftarAkun();
+      await Promise.all([muatDataKelasDanMapel(), muatDaftarAkun()]);
     } catch (error) {
       submitBtn.disabled = false;
-      submitBtn.textContent = isEdit ? 'Simpan Perubahan' : 'Buat Akun Guru';
+      submitBtn.textContent = labelSimpanAwal;
+      confirmedWaliConflict = '';
       if (error?.code?.startsWith('auth/')) {
         tampilkanError(pesanRamahError(error));
       } else {
@@ -2375,7 +2614,7 @@ function bukaFormEditUndangan(inv) {
           Guru (Input Nilai Mapel &amp; Absen Kelas)
         </option>
         <option value="wali_kelas" ${inv.role === 'wali_kelas' ? 'selected' : ''}>
-          Wali Kelas (Lihat Rekap Kelasnya)
+          Wali Kelas (hanya melihat rekap)
         </option>
       </select>
     </div>
@@ -2407,15 +2646,17 @@ function bukaFormEditUndangan(inv) {
     </div>
 
     <div id="wrap-inv-wali" class="form-group" hidden>
-      <label for="modal-inv-walikelas" class="form-label">Kelas Perwalian</label>
+      <label for="modal-inv-walikelas" id="label-inv-walikelas" class="form-label">Kelas Perwalian</label>
       <input
         type="text"
         id="modal-inv-walikelas"
         class="form-input"
-        placeholder="Contoh: 7A"
+        placeholder="Contoh: 7A (huruf besar tanpa spasi, maks. 20 karakter)"
         maxlength="20"
         value="${escapeHtml(inv.waliKelas || '')}"
       />
+      <p id="hint-inv-walikelas" class="section-hint" style="margin:6px 0 0; font-size:13px;"></p>
+      <div id="modal-inv-wali-warning" class="alert-banner alert-banner--warning" style="margin-top:8px" hidden></div>
     </div>
 
     <div class="modal-footer">
@@ -2427,14 +2668,50 @@ function bukaFormEditUndangan(inv) {
   const roleSelect = form.querySelector('#modal-inv-role');
   const wrapGuru = form.querySelector('#wrap-inv-guru');
   const wrapWali = form.querySelector('#wrap-inv-wali');
+  const labelWali = form.querySelector('#label-inv-walikelas');
+  const inputWali = form.querySelector('#modal-inv-walikelas');
+  const hintWali = form.querySelector('#hint-inv-walikelas');
+  const warnWaliBox = form.querySelector('#modal-inv-wali-warning');
+  const submitBtn = form.querySelector('#btn-simpan-inv');
+  let confirmedWaliConflict = '';
+
+  function perbaruiPeringatanWali() {
+    confirmedWaliConflict = '';
+    submitBtn.textContent = 'Simpan Perubahan';
+    const waliNorm = normalisasiKelasInput(inputWali.value);
+    if (!waliNorm) {
+      warnWaliBox.hidden = true;
+      warnWaliBox.textContent = '';
+      return;
+    }
+    const konflik = cariKonflikWaliKelas(waliNorm, { excludeInviteId: inv.id });
+    if (konflik.length > 0) {
+      warnWaliBox.textContent = `Kelas ${waliNorm} sudah memiliki wali kelas: ${konflik.join(', ')}.`;
+      warnWaliBox.hidden = false;
+    } else {
+      warnWaliBox.hidden = true;
+      warnWaliBox.textContent = '';
+    }
+  }
 
   function perbaruiBagianPeran() {
     const r = roleSelect.value;
     wrapGuru.hidden = r !== 'guru';
-    wrapWali.hidden = r !== 'wali_kelas';
+    wrapWali.hidden = r !== 'guru' && r !== 'wali_kelas';
+    if (r === 'guru') {
+      labelWali.textContent = 'Kelas Perwalian (Opsional — isi jika guru ini juga wali kelas)';
+      hintWali.textContent =
+        "Wali kelas bisa melihat rekap kelas ini. Centang juga di 'Kelas yang Diajar' jika beliau perlu mengisi absen atau nilai di kelas tersebut.";
+    } else {
+      labelWali.textContent = 'Kelas Perwalian (Wajib)';
+      hintWali.textContent =
+        'Wali kelas hanya melihat rekap absen, rekap nilai, dan daftar siswa di kelas ini.';
+    }
+    perbaruiPeringatanWali();
   }
   perbaruiBagianPeran();
   roleSelect.addEventListener('change', perbaruiBagianPeran);
+  inputWali.addEventListener('input', perbaruiPeringatanWali);
   form.querySelector('#btn-batal-inv').addEventListener('click', tutupModal);
 
   form.addEventListener('submit', async (e) => {
@@ -2443,28 +2720,22 @@ function bukaFormEditUndangan(inv) {
     const role = roleSelect.value;
 
     const checkedKelas = Array.from(form.querySelectorAll('input[name="inv-kelas-cb"]:checked')).map(
-      (cb) => cb.value
+      (cb) => normalisasiKelasInput(cb.value)
     );
     const extraKelas = pisahDaftarKoma(form.querySelector('#modal-inv-kelas-extra')?.value).map((k) =>
-      k.replace(/\s+/g, '').toUpperCase()
+      normalisasiKelasInput(k)
     );
     const kelasDiampu =
-      role === 'guru' ? Array.from(new Set([...checkedKelas, ...extraKelas])) : [];
+      role === 'guru' ? Array.from(new Set([...checkedKelas, ...extraKelas].filter(Boolean))) : [];
 
     const checkedMapel = Array.from(form.querySelectorAll('input[name="inv-mapel-cb"]:checked')).map(
-      (cb) => cb.value
+      (cb) => cb.value.trim()
     );
     const extraMapel = pisahDaftarKoma(form.querySelector('#modal-inv-mapel-extra')?.value);
     const mapelDiampu =
-      role === 'guru' ? Array.from(new Set([...checkedMapel, ...extraMapel])) : [];
+      role === 'guru' ? Array.from(new Set([...checkedMapel, ...extraMapel].filter(Boolean))) : [];
 
-    const waliKelas =
-      role === 'wali_kelas'
-        ? (form.querySelector('#modal-inv-walikelas')?.value || '')
-            .trim()
-            .replace(/\s+/g, '')
-            .toUpperCase()
-        : '';
+    const waliKelas = normalisasiKelasInput(inputWali?.value);
 
     if (!nama) {
       tampilkanError('Nama wajib diisi.');
@@ -2484,18 +2755,31 @@ function bukaFormEditUndangan(inv) {
         return;
       }
     }
-    if (role === 'wali_kelas') {
-      if (!waliKelas) {
-        tampilkanError('Untuk peran Wali Kelas, isi nama kelas perwalian (misal: 7A).');
-        return;
-      }
-      if (!/^[a-zA-Z0-9_-]+$/.test(waliKelas) || waliKelas.length > 20) {
-        tampilkanError('Nama kelas perwalian hanya boleh huruf/angka/-/_ maksimal 20 karakter.');
+    if (role === 'wali_kelas' && !waliKelas) {
+      tampilkanError('Untuk peran Wali Kelas, isi nama kelas perwalian (misal: 7A).');
+      return;
+    }
+    if (waliKelas && (!/^[a-zA-Z0-9_-]+$/.test(waliKelas) || waliKelas.length > 20)) {
+      tampilkanError(
+        'Nama kelas perwalian hanya boleh huruf besar/angka/-/_ tanpa spasi, maksimal 20 karakter.'
+      );
+      return;
+    }
+
+    if (waliKelas) {
+      const konflik = cariKonflikWaliKelas(waliKelas, { excludeInviteId: inv.id });
+      if (konflik.length > 0 && confirmedWaliConflict !== waliKelas) {
+        confirmedWaliConflict = waliKelas;
+        warnWaliBox.textContent = `Kelas ${waliKelas} sudah memiliki wali kelas: ${konflik.join(
+          ', '
+        )}. Tetap simpan?`;
+        warnWaliBox.hidden = false;
+        submitBtn.textContent = 'Ya, Tetap Simpan';
+        warnWaliBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         return;
       }
     }
 
-    const submitBtn = form.querySelector('#btn-simpan-inv');
     submitBtn.disabled = true;
     submitBtn.textContent = 'Menyimpan...';
 
@@ -2503,13 +2787,16 @@ function bukaFormEditUndangan(inv) {
     try {
       // Buat kelas atau mapel baru otomatis bila admin mengetikkan nama baru
       const kelasAdaSet = new Set(
-        daftarKelas.map((k) => String(k.nama || k.id || '').toUpperCase())
+        daftarKelas.map((k) => normalisasiKelasInput(k.nama || k.id)).filter(Boolean)
       );
       const mapelAdaSet = new Set(
-        daftarMapel.map((m) => String(m.nama || '').trim().toLowerCase())
+        daftarMapel.map((m) => String(m.nama || '').trim().toLowerCase()).filter(Boolean)
       );
-      const kelasTarget = role === 'guru' ? kelasDiampu : [waliKelas];
-      const kelasBaru = kelasTarget.filter((k) => k && !kelasAdaSet.has(k.toUpperCase()));
+      const kelasTarget =
+        role === 'guru'
+          ? Array.from(new Set([...kelasDiampu, ...(waliKelas ? [waliKelas] : [])]))
+          : [waliKelas];
+      const kelasBaru = kelasTarget.filter((k) => k && !kelasAdaSet.has(normalisasiKelasInput(k)));
       const mapelBaru =
         role === 'guru'
           ? mapelDiampu.filter((m) => m && !mapelAdaSet.has(m.toLowerCase()))
@@ -2552,6 +2839,7 @@ function bukaFormEditUndangan(inv) {
     } catch (error) {
       submitBtn.disabled = false;
       submitBtn.textContent = 'Simpan Perubahan';
+      confirmedWaliConflict = '';
       try {
         handleFirestoreError(error, OperationType.UPDATE, `undanganGuru/${inv.id}`);
       } catch (wrapped) {
@@ -2615,7 +2903,8 @@ function renderPratinjauImportGuru() {
     validRows,
     invalidRows,
     kelasBaruList = [],
-    mapelBaruList = []
+    mapelBaruList = [],
+    peringatanWaliList = []
   } = previewImportGuruState;
   panel.hidden = false;
 
@@ -2625,8 +2914,16 @@ function renderPratinjauImportGuru() {
         r.role === 'wali_kelas'
           ? `Wali Kelas: ${r.waliKelas || '-'}`
           : r.role === 'guru'
-          ? `Kelas: ${r.kelasDiampu.join(', ') || '-'} · Mapel: ${r.mapelDiampu.join(', ') || '-'}`
+          ? `Kelas: ${r.kelasDiampu.join(', ') || '-'} · Mapel: ${r.mapelDiampu.join(', ') || '-'}${
+              r.waliKelas ? ` · Wali Kelas: ${r.waliKelas}` : ''
+            }`
           : '-';
+      const warnHtml =
+        r.valid && r.peringatan
+          ? `<p class="section-hint" style="margin:4px 0 0; color:#92400e; font-size:13px;">Peringatan: ${escapeHtml(
+              r.peringatan
+            )}</p>`
+          : '';
       return `
       <article class="student-card ${r.valid ? '' : 'student-card--error'}">
         <div>
@@ -2640,6 +2937,7 @@ function renderPratinjauImportGuru() {
           <p class="${r.valid ? 'ok-reason-text' : 'error-reason-text'}" style="margin:6px 0 0">
             ${r.valid ? 'Siap disimpan (Menunggu login pertama)' : escapeHtml(r.alasanError)}
           </p>
+          ${warnHtml}
         </div>
       </article>
     `;
@@ -2652,8 +2950,16 @@ function renderPratinjauImportGuru() {
         r.role === 'wali_kelas'
           ? `Wali Kelas ${r.waliKelas || '-'}`
           : r.role === 'guru'
-          ? `Kelas: ${r.kelasDiampu.join(', ') || '-'} | Mapel: ${r.mapelDiampu.join(', ') || '-'}`
+          ? `Kelas: ${r.kelasDiampu.join(', ') || '-'} | Mapel: ${r.mapelDiampu.join(', ') || '-'}${
+              r.waliKelas ? ` | Wali Kelas: ${r.waliKelas}` : ''
+            }`
           : '-';
+      const warnHtml =
+        r.valid && r.peringatan
+          ? `<br><span style="color:#92400e; font-size:13px;">Peringatan: ${escapeHtml(
+              r.peringatan
+            )}</span>`
+          : '';
       return `
       <tr class="${r.valid ? '' : 'row-error'}">
         <td class="td-center num">${r.barisKe}</td>
@@ -2665,7 +2971,7 @@ function renderPratinjauImportGuru() {
         <td>
           ${
             r.valid
-              ? '<span class="ok-reason-text">Siap disimpan</span>'
+              ? `<span class="ok-reason-text">Siap disimpan</span>${warnHtml}`
               : `<span class="error-reason-text">${escapeHtml(r.alasanError)}</span>`
           }
         </td>
@@ -2694,6 +3000,15 @@ function renderPratinjauImportGuru() {
       ? `<div class="alert-banner alert-banner--info" style="margin-bottom:12px;">${infoBaruItems.join(
           '<br>'
         )}</div>`
+      : '';
+
+  const infoPeringatanWali =
+    peringatanWaliList.length > 0
+      ? `<div class="alert-banner alert-banner--warning" style="margin-bottom:12px;">
+          <strong>Peringatan Kelas Perwalian (tidak menghalangi simpan):</strong><br>${peringatanWaliList
+            .map((msg) => escapeHtml(msg))
+            .join('<br>')}
+        </div>`
       : '';
 
   const infoMerah =
@@ -2731,6 +3046,7 @@ function renderPratinjauImportGuru() {
     </div>
 
     ${infoBaruHtml}
+    ${infoPeringatanWali}
     ${infoMerah}
 
     <div class="card-list">${cardsHtml}</div>
@@ -2911,10 +3227,9 @@ function renderDaftarAkun() {
         <div>
           <h3 class="student-name">${escapeHtml(a.nama)}</h3>
           <p class="student-meta">
-            ${escapeHtml(a.email)} · ${escapeHtml(getPeranLabel(a))} · ${
-        a.aktif === false ? 'Nonaktif' : 'Aktif'
-      }
+            ${escapeHtml(a.email)} · ${a.aktif === false ? 'Nonaktif' : 'Aktif'}
           </p>
+          <p style="margin:6px 0 4px">${renderBadgePeran(a)}</p>
           <p class="student-meta">${escapeHtml(formatRingkasanTugas(a))}</p>
         </div>
         <div class="button-pair">
@@ -2942,7 +3257,7 @@ function renderDaftarAkun() {
         <td><strong>${escapeHtml(a.nama)}</strong><br><span style="color:var(--text-muted);font-size:14px">${escapeHtml(
         a.email
       )}</span></td>
-        <td>${escapeHtml(getPeranLabel(a))}</td>
+        <td>${renderBadgePeran(a)}</td>
         <td>${escapeHtml(formatRingkasanTugas(a))}</td>
         <td>${a.aktif === false ? 'Nonaktif' : 'Aktif'}</td>
         <td>
@@ -2971,8 +3286,9 @@ function renderDaftarAkun() {
         <div>
           <h3 class="student-name">${escapeHtml(inv.nama)}</h3>
           <p class="student-meta">
-            ${escapeHtml(inv.email)} · ${escapeHtml(getPeranLabel(inv))}
+            ${escapeHtml(inv.email)}
           </p>
+          <p style="margin:6px 0 4px">${renderBadgePeran(inv)}</p>
           <p class="student-meta">${escapeHtml(formatRingkasanTugas(inv))}</p>
           <p style="margin:6px 0 0">
             <span class="status-badge status-badge--info">Menunggu login pertama</span>
@@ -3003,7 +3319,7 @@ function renderDaftarAkun() {
         <td><strong>${escapeHtml(inv.nama)}</strong><br><span style="color:var(--text-muted);font-size:14px">${escapeHtml(
         inv.email
       )}</span></td>
-        <td>${escapeHtml(getPeranLabel(inv))}</td>
+        <td>${renderBadgePeran(inv)}</td>
         <td>${escapeHtml(formatRingkasanTugas(inv))}</td>
         <td><span class="status-badge status-badge--info">Menunggu login pertama</span></td>
         <td>
@@ -3490,16 +3806,24 @@ export function initHalamanSiswa() {
           .map((inv) => String(inv.email || '').trim().toLowerCase())
           .filter((em) => em && !existingEmailsSet.has(em))
       );
+      const existingWaliMap = buatMapWaliKelasExisting();
       const kelasValidList = daftarKelas.map((k) => k.nama || k.id).filter(Boolean);
       const mapelValidList = daftarMapel.map((m) => m.nama).filter(Boolean);
 
-      const { allRows, validRows, invalidRows, kelasBaruList, mapelBaruList } =
-        await parseGuruExcelFile(file, {
-          existingEmailsSet,
-          existingInviteEmailsSet,
-          kelasValidList,
-          mapelValidList
-        });
+      const {
+        allRows,
+        validRows,
+        invalidRows,
+        kelasBaruList,
+        mapelBaruList,
+        peringatanWaliList
+      } = await parseGuruExcelFile(file, {
+        existingEmailsSet,
+        existingInviteEmailsSet,
+        existingWaliMap,
+        kelasValidList,
+        mapelValidList
+      });
 
       previewImportGuruState = {
         fileName: file.name,
@@ -3507,7 +3831,8 @@ export function initHalamanSiswa() {
         validRows,
         invalidRows,
         kelasBaruList,
-        mapelBaruList
+        mapelBaruList,
+        peringatanWaliList
       };
       renderPratinjauImportGuru();
     } catch (error) {
