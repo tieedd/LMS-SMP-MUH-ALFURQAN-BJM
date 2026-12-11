@@ -38,12 +38,122 @@ import {
 } from './ui.js';
 import { downloadTemplateNilaiExcel, parseNilaiExcelFile } from './excel.js';
 
+const NILAI_BATCH_SIZE = 5;
+
 let bobotNilai = { tugas: 60, asas: 40 };
 let bobotSudahDimuat = false;
 const cacheNilaiPerScope = new Map();
 let semuaNilaiCache = [];
 let nilaiDraft = new Map(); // nis -> { tugas, asas, akhir, exists }
 let previewNilaiState = null;
+
+function isPermissionDeniedError(error) {
+  const code = String(error?.code || '').toLowerCase();
+  const msg = String(error?.message || '').toLowerCase();
+  return code === 'permission-denied' || msg.includes('missing or insufficient permissions');
+}
+
+function buatBatchNilai(db, list, mapel, semester) {
+  const batch = writeBatch(db);
+  list.forEach((item) => {
+    const nilaiId = buatIdAman(`${item.nis}_${mapel}_${semester}`);
+    const ref = doc(db, 'nilai', nilaiId);
+
+    if (item.exists) {
+      batch.update(ref, {
+        tugas: item.tugas,
+        asas: item.asas,
+        akhir: item.akhir,
+        updatedAt: serverTimestamp()
+      });
+    } else {
+      batch.set(ref, {
+        nis: item.nis,
+        kelas: item.kelas,
+        mapel,
+        semester,
+        tugas: item.tugas,
+        asas: item.asas,
+        akhir: item.akhir,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+    }
+  });
+  return batch;
+}
+
+async function simpanNilaiBertahap({ db, items, mapel, semester, onProgress }) {
+  const total = items.length;
+  const succeededItems = [];
+  const failedItems = [];
+  let processed = 0;
+
+  for (let i = 0; i < total; i += NILAI_BATCH_SIZE) {
+    const chunk = items.slice(i, i + NILAI_BATCH_SIZE);
+    const targetProgress = Math.min(i + chunk.length, total);
+    if (typeof onProgress === 'function') {
+      onProgress(targetProgress, total);
+    }
+
+    try {
+      await buatBatchNilai(db, chunk, mapel, semester).commit();
+      succeededItems.push(...chunk);
+      processed += chunk.length;
+    } catch (chunkErr) {
+      if (isPermissionDeniedError(chunkErr) && chunk.length > 1) {
+        for (const singleItem of chunk) {
+          processed += 1;
+          if (typeof onProgress === 'function') {
+            onProgress(processed, total);
+          }
+          const nilaiId = buatIdAman(`${singleItem.nis}_${mapel}_${semester}`);
+          try {
+            await buatBatchNilai(db, [singleItem], mapel, semester).commit();
+            succeededItems.push(singleItem);
+          } catch (singleErr) {
+            console.error('Gagal menyimpan nilai siswa:', {
+              nis: singleItem.nis,
+              nama: singleItem.nama,
+              docId: nilaiId,
+              code: singleErr?.code || 'unknown',
+              message: singleErr?.message || String(singleErr)
+            });
+            failedItems.push({ item: singleItem, docId: nilaiId, error: singleErr });
+          }
+        }
+      } else {
+        for (const singleItem of chunk) {
+          const nilaiId = buatIdAman(`${singleItem.nis}_${mapel}_${semester}`);
+          console.error('Gagal menyimpan nilai siswa:', {
+            nis: singleItem.nis,
+            nama: singleItem.nama,
+            docId: nilaiId,
+            code: chunkErr?.code || 'unknown',
+            message: chunkErr?.message || String(chunkErr)
+          });
+          failedItems.push({ item: singleItem, docId: nilaiId, error: chunkErr });
+        }
+        processed += chunk.length;
+      }
+    }
+  }
+
+  return { total, succeededItems, failedItems };
+}
+
+function perbaruiDraftUntukSiswaBerhasil(succeededItems) {
+  succeededItems.forEach((item) => {
+    const tugasStr = item.tugas !== null && item.tugas !== undefined ? String(item.tugas) : '';
+    const asasStr = item.asas !== null && item.asas !== undefined ? String(item.asas) : '';
+    nilaiDraft.set(item.nis, {
+      tugas: tugasStr,
+      asas: asasStr,
+      akhir: hitungAkhir(tugasStr, asasStr),
+      exists: true
+    });
+  });
+}
 
 function getNilaiScopeKey(kelas, mapel) {
   return isAdmin() ? `admin:${kelas}` : `guru:${kelas}:${mapel}`;
@@ -741,62 +851,80 @@ async function simpanHasilImportNilaiBatch() {
   const btn = document.getElementById('btn-simpan-preview-nilai');
   if (btn) {
     btn.disabled = true;
-    btn.textContent = 'Menyimpan Nilai...';
+    btn.textContent = `Menyimpan 0 dari ${validRows.length} siswa...`;
   }
 
   const { db } = getFirebaseServices();
+  const itemsToSave = validRows.map((row) => ({
+    nis: row.nis,
+    nama: row.nama,
+    kelas,
+    tugas: row.tugas,
+    asas: row.asas,
+    akhir: row.akhir,
+    exists: semuaNilaiCache.some(
+      (n) => n.nis === row.nis && n.kelas === kelas && n.mapel === mapel && n.semester === semester
+    )
+  }));
 
   try {
-    const chunkSize = 500;
-    for (let i = 0; i < validRows.length; i += chunkSize) {
-      const chunk = validRows.slice(i, i + chunkSize);
-      const batch = writeBatch(db);
-
-      chunk.forEach((row) => {
-        const nilaiId = buatIdAman(`${row.nis}_${mapel}_${semester}`);
-        const ref = doc(db, 'nilai', nilaiId);
-        const sudahAda = semuaNilaiCache.some(
-          (n) => n.nis === row.nis && n.kelas === kelas && n.mapel === mapel && n.semester === semester
-        );
-
-        if (sudahAda) {
-          batch.update(ref, {
-            tugas: row.tugas,
-            asas: row.asas,
-            akhir: row.akhir,
-            updatedAt: serverTimestamp()
-          });
-        } else {
-          batch.set(ref, {
-            nis: row.nis,
-            kelas,
-            mapel,
-            semester,
-            tugas: row.tugas,
-            asas: row.asas,
-            akhir: row.akhir,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp()
-          });
+    const { total, succeededItems, failedItems } = await simpanNilaiBertahap({
+      db,
+      items: itemsToSave,
+      mapel,
+      semester,
+      onProgress: (done, totalCount) => {
+        if (btn) {
+          btn.textContent = `Menyimpan ${done} dari ${totalCount} siswa...`;
         }
-      });
+      }
+    });
 
-      await batch.commit();
+    if (succeededItems.length > 0) {
+      perbaruiCacheNilaiSetelahSimpan(kelas, mapel, semester, succeededItems);
+      perbaruiDraftUntukSiswaBerhasil(succeededItems);
     }
 
-    perbaruiCacheNilaiSetelahSimpan(kelas, mapel, semester, validRows);
-    tampilkanSuksesBesar('Berhasil disimpan ✓');
-    tutupPratinjauImportNilai();
-    isiDraftDariFilterSaatIni();
+    if (failedItems.length === 0) {
+      tampilkanSuksesBesar('Berhasil disimpan ✓');
+      tutupPratinjauImportNilai();
+      isiDraftDariFilterSaatIni();
+    } else {
+      const succeededNisSet = new Set(succeededItems.map((item) => item.nis));
+      const remainingValidRows = validRows.filter((r) => !succeededNisSet.has(r.nis));
+      const remainingAllRows = previewNilaiState.allRows.filter(
+        (r) => !r.valid || !succeededNisSet.has(r.nis)
+      );
+
+      previewNilaiState = {
+        ...previewNilaiState,
+        allRows: remainingAllRows,
+        validRows: remainingValidRows
+      };
+      renderPratinjauImportNilai();
+      renderInputNilai();
+
+      const daftarGagal = failedItems.map((f) => f.item.nama).join(', ');
+      tampilkanError(
+        `Tersimpan ${succeededItems.length} dari ${total} siswa. Belum tersimpan: ${daftarGagal}. Coba simpan lagi; jika tetap gagal, hubungi Admin.`
+      );
+    }
   } catch (error) {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = `Simpan (${validRows.length} Nilai Valid)`;
-    }
+    console.error('Gagal memproses impor nilai:', {
+      code: error?.code || 'unknown',
+      message: error?.message || String(error)
+    });
     try {
       handleFirestoreError(error, OperationType.WRITE, 'nilai');
     } catch (wrapped) {
       tampilkanError(pesanRamahError(wrapped));
+    }
+  } finally {
+    const currentBtn = document.getElementById('btn-simpan-preview-nilai');
+    if (currentBtn) {
+      const sisaValid = previewNilaiState?.validRows?.length ?? 0;
+      currentBtn.disabled = sisaValid === 0;
+      currentBtn.textContent = `Simpan (${sisaValid} Nilai Valid)`;
     }
   }
 }
@@ -935,61 +1063,52 @@ async function simpanSemuaNilai() {
   const btn = document.getElementById('btn-simpan-nilai');
   if (btn) {
     btn.disabled = true;
-    btn.textContent = 'Menyimpan Nilai...';
+    btn.textContent = `Menyimpan 0 dari ${dataUntukSimpan.length} siswa...`;
   }
 
   const { db } = getFirebaseServices();
+  const itemsToSave = dataUntukSimpan.map((item) => ({
+    nis: item.siswa.nis,
+    nama: item.siswa.nama,
+    kelas: item.siswa.kelas,
+    tugas: item.tugas,
+    asas: item.asas,
+    akhir: item.akhir,
+    exists: item.exists
+  }));
 
   try {
-    const chunkSize = 500;
-    for (let i = 0; i < dataUntukSimpan.length; i += chunkSize) {
-      const chunk = dataUntukSimpan.slice(i, i + chunkSize);
-      const batch = writeBatch(db);
-
-      chunk.forEach((item) => {
-        const nilaiId = buatIdAman(`${item.siswa.nis}_${mapel}_${semester}`);
-        const ref = doc(db, 'nilai', nilaiId);
-
-        if (item.exists) {
-          batch.update(ref, {
-            tugas: item.tugas,
-            asas: item.asas,
-            akhir: item.akhir,
-            updatedAt: serverTimestamp()
-          });
-        } else {
-          batch.set(ref, {
-            nis: item.siswa.nis,
-            kelas: item.siswa.kelas,
-            mapel,
-            semester,
-            tugas: item.tugas,
-            asas: item.asas,
-            akhir: item.akhir,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp()
-          });
-        }
-      });
-
-      await batch.commit();
-    }
-
-    perbaruiCacheNilaiSetelahSimpan(
-      kelas,
+    const { total, succeededItems, failedItems } = await simpanNilaiBertahap({
+      db,
+      items: itemsToSave,
       mapel,
       semester,
-      dataUntukSimpan.map((item) => ({
-        nis: item.siswa.nis,
-        tugas: item.tugas,
-        asas: item.asas,
-        akhir: item.akhir
-      }))
-    );
+      onProgress: (done, totalCount) => {
+        if (btn) {
+          btn.textContent = `Menyimpan ${done} dari ${totalCount} siswa...`;
+        }
+      }
+    });
 
-    tampilkanSuksesBesar('Berhasil disimpan ✓');
-    isiDraftDariFilterSaatIni();
+    if (succeededItems.length > 0) {
+      perbaruiCacheNilaiSetelahSimpan(kelas, mapel, semester, succeededItems);
+      perbaruiDraftUntukSiswaBerhasil(succeededItems);
+      renderInputNilai();
+    }
+
+    if (failedItems.length === 0) {
+      tampilkanSuksesBesar('Berhasil disimpan ✓');
+    } else {
+      const daftarGagal = failedItems.map((f) => f.item.nama).join(', ');
+      tampilkanError(
+        `Tersimpan ${succeededItems.length} dari ${total} siswa. Belum tersimpan: ${daftarGagal}. Coba simpan lagi; jika tetap gagal, hubungi Admin.`
+      );
+    }
   } catch (error) {
+    console.error('Gagal menyimpan nilai kelas:', {
+      code: error?.code || 'unknown',
+      message: error?.message || String(error)
+    });
     try {
       handleFirestoreError(error, OperationType.WRITE, 'nilai');
     } catch (wrapped) {
