@@ -90,6 +90,10 @@ service cloud.firestore {
       return val == null || ((val is int || val is float) && val >= 0 && val <= 100);
     }
 
+    function isValidTahunAjaran(val) {
+      return val is string && val.size() == 9 && val.matches('^\\d{4}-\\d{4}$');
+    }
+
     // --- Validation Blueprints ---
     function isValidUser(data, userId) {
       return data.keys().hasAll(['uid', 'nama', 'email', 'role', 'kelasDiampu', 'mapelDiampu', 'waliKelas', 'aktif', 'createdAt', 'updatedAt']) &&
@@ -161,10 +165,12 @@ service cloud.firestore {
 
     function isValidSiswa(data) {
       return data.keys().hasAll(['nama', 'kelas', 'jk', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['nama', 'kelas', 'jk', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['nama', 'kelas', 'jk', 'status', 'lulusTahun', 'createdAt', 'updatedAt']) &&
         data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 100 &&
         isValidId(data.kelas) && data.kelas.size() <= 20 &&
         data.jk is string && data.jk in ['L', 'P'] &&
+        (!('status' in data) || (data.status is string && data.status in ['aktif', 'lulus'])) &&
+        (!('lulusTahun' in data) || (data.lulusTahun is string && (data.lulusTahun == '' || isValidTahunAjaran(data.lulusTahun)))) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -181,11 +187,12 @@ service cloud.firestore {
 
     function isValidNilai(data) {
       return data.keys().hasAll(['nis', 'kelas', 'mapel', 'semester', 'tugas', 'asas', 'akhir', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['nis', 'kelas', 'mapel', 'semester', 'tugas', 'asas', 'akhir', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['nis', 'kelas', 'mapel', 'semester', 'tugas', 'asas', 'akhir', 'tahunAjaran', 'createdAt', 'updatedAt']) &&
         isValidId(data.nis) && data.nis.size() <= 30 &&
         isValidId(data.kelas) && data.kelas.size() <= 20 &&
         data.mapel is string && data.mapel.size() >= 1 && data.mapel.size() <= 60 &&
         data.semester is string && data.semester in ['Ganjil', 'Genap'] &&
+        (!('tahunAjaran' in data) || isValidTahunAjaran(data.tahunAjaran)) &&
         isValidScoreOrNull(data.tugas) &&
         isValidScoreOrNull(data.asas) &&
         (data.akhir is int || data.akhir is float) && data.akhir >= 0 && data.akhir <= 100 &&
@@ -218,6 +225,49 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidPeriodeAktif(data) {
+      return data.keys().hasAll(['tahunAjaran', 'semester', 'tahunAwal', 'updatedAt']) &&
+        data.keys().hasOnly(['tahunAjaran', 'semester', 'tahunAwal', 'updatedAt']) &&
+        isValidTahunAjaran(data.tahunAjaran) &&
+        data.semester is string && data.semester in ['Ganjil', 'Genap'] &&
+        isValidTahunAjaran(data.tahunAwal) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRiwayatPeriode(data) {
+      return data.keys().hasAll(['jenis', 'dariTahunAjaran', 'dariSemester', 'keTahunAjaran', 'keSemester', 'statusProses', 'ringkasan', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['jenis', 'dariTahunAjaran', 'dariSemester', 'keTahunAjaran', 'keSemester', 'statusProses', 'ringkasan', 'rencanaPindah', 'kelasBaru', 'createdAt', 'updatedAt']) &&
+        data.jenis is string && data.jenis in ['atur_awal', 'lanjut_semester', 'naik_kelas'] &&
+        isValidTahunAjaran(data.dariTahunAjaran) &&
+        data.dariSemester is string && data.dariSemester in ['Ganjil', 'Genap'] &&
+        isValidTahunAjaran(data.keTahunAjaran) &&
+        data.keSemester is string && data.keSemester in ['Ganjil', 'Genap'] &&
+        data.statusProses is string && data.statusProses in ['berjalan', 'selesai'] &&
+        data.ringkasan is string && data.ringkasan.size() <= 500 &&
+        (!('rencanaPindah' in data) || (data.rencanaPindah is map && data.rencanaPindah.size() <= 1000)) &&
+        (!('kelasBaru' in data) || (data.kelasBaru is list && data.kelasBaru.size() <= 50)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidArsipKelas(data) {
+      return data.keys().hasAll(['tahunAjaran', 'kelas', 'siswa', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['tahunAjaran', 'kelas', 'siswa', 'createdAt', 'updatedAt']) &&
+        isValidTahunAjaran(data.tahunAjaran) &&
+        isValidId(data.kelas) && data.kelas.size() <= 20 &&
+        data.siswa is list &&
+        data.siswa.size() <= 100 &&
+        (data.siswa.size() == 0 || (
+          data.siswa[0] is map &&
+          data.siswa[0].keys().hasAll(['nis', 'nama']) &&
+          data.siswa[0].keys().hasOnly(['nis', 'nama']) &&
+          isValidId(data.siswa[0].nis) && data.siswa[0].nis.size() <= 30 &&
+          data.siswa[0].nama is string && data.siswa[0].nama.size() >= 1 && data.siswa[0].nama.size() <= 100
+        )) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
     match /test/connection {
       allow get: if isSignedIn();
@@ -234,10 +284,10 @@ service cloud.firestore {
       allow create: if isVerifiedUser() &&
         isValidId(userId) &&
         isValidUser(incoming(), userId) &&
-        incoming().createdAt == request.time &&
         incoming().updatedAt == request.time && (
-          isAdmin() ||
+          (isAdmin() && incoming().createdAt <= request.time) ||
           (
+            incoming().createdAt == request.time &&
             userId == request.auth.uid &&
             request.auth.token.email != null &&
             exists(/databases/$(database)/documents/undanganGuru/$(inviteIdForEmail(request.auth.token.email))) &&
@@ -274,7 +324,7 @@ service cloud.firestore {
         isValidId(idEmail) &&
         isValidUndanganGuru(incoming()) &&
         idEmail == inviteIdForEmail(incoming().email) &&
-        incoming().createdAt == request.time &&
+        incoming().createdAt <= request.time &&
         incoming().updatedAt == request.time;
       allow update: if isAdmin() &&
         isValidId(idEmail) &&
@@ -302,7 +352,7 @@ service cloud.firestore {
         isValidId(kelasId) &&
         isValidKelas(incoming()) &&
         kelasId == incoming().nama &&
-        incoming().createdAt == request.time &&
+        incoming().createdAt <= request.time &&
         incoming().updatedAt == request.time;
       allow update: if isAdmin() &&
         isValidId(kelasId) &&
@@ -330,7 +380,7 @@ service cloud.firestore {
         isValidId(mapelId) &&
         isValidMapel(incoming()) &&
         !('guruId' in incoming()) &&
-        incoming().createdAt == request.time &&
+        incoming().createdAt <= request.time &&
         incoming().updatedAt == request.time;
       allow update: if isAdmin() &&
         isValidId(mapelId) &&
@@ -358,13 +408,13 @@ service cloud.firestore {
         nis.size() <= 30 &&
         isValidSiswa(incoming()) &&
         kelasExists(incoming().kelas) &&
-        incoming().createdAt == request.time &&
+        incoming().createdAt <= request.time &&
         incoming().updatedAt == request.time;
       allow update: if isAdmin() &&
         isValidId(nis) &&
         isValidSiswa(incoming()) &&
         kelasExists(incoming().kelas) &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['nama', 'kelas', 'jk', 'updatedAt']) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['nama', 'kelas', 'jk', 'status', 'lulusTahun', 'updatedAt']) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(nis);
@@ -387,11 +437,10 @@ service cloud.firestore {
         isValidAbsensi(incoming()) &&
         absensiId == (incoming().kelas + '_' + incoming().tanggal) &&
         kelasExists(incoming().kelas) &&
-        incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
-          isAdmin() ||
-          (isGuru() && incoming().kelas in myProfile().kelasDiampu)
+          (isAdmin() && incoming().createdAt <= request.time) ||
+          (isGuru() && incoming().kelas in myProfile().kelasDiampu && incoming().createdAt == request.time)
         );
       allow update: if isVerifiedUser() &&
         isValidId(absensiId) &&
@@ -414,7 +463,7 @@ service cloud.firestore {
       );
     }
 
-    // Nilai Siswa: nilai/{nis_mapel_semester}
+    // Nilai Siswa: nilai/{nis_mapel_semester_tahunAjaran} (mendukung ID lama tanpa tahunAjaran)
     match /nilai/{nilaiId} {
       allow get: if isVerifiedUser() && isValidId(nilaiId) && (
         isAdmin() ||
@@ -429,16 +478,26 @@ service cloud.firestore {
       allow create: if isVerifiedUser() &&
         isValidId(nilaiId) &&
         isValidNilai(incoming()) &&
-        siswaInKelas(incoming().nis, incoming().kelas) &&
-        incoming().createdAt == request.time &&
+        'tahunAjaran' in incoming() &&
         incoming().updatedAt == request.time &&
         (
-          isAdmin() ||
-          (isGuru() && incoming().kelas in myProfile().kelasDiampu && incoming().mapel in myProfile().mapelDiampu)
+          (
+            isAdmin() &&
+            incoming().createdAt <= request.time &&
+            exists(/databases/$(database)/documents/siswa/$(incoming().nis))
+          ) ||
+          (
+            isGuru() &&
+            incoming().kelas in myProfile().kelasDiampu &&
+            incoming().mapel in myProfile().mapelDiampu &&
+            siswaInKelas(incoming().nis, incoming().kelas) &&
+            incoming().createdAt == request.time
+          )
         );
       allow update: if isVerifiedUser() &&
         isValidId(nilaiId) &&
         isValidNilai(incoming()) &&
+        (!('tahunAjaran' in existing()) || incoming().tahunAjaran == existing().tahunAjaran) &&
         (
           isAdmin() ||
           (
@@ -449,7 +508,10 @@ service cloud.firestore {
             incoming().mapel == existing().mapel &&
             incoming().nis == existing().nis &&
             incoming().semester == existing().semester &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['tugas', 'asas', 'akhir', 'updatedAt'])
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['tugas', 'asas', 'akhir', 'updatedAt']) ||
+              (!('tahunAjaran' in existing()) && incoming().diff(existing()).affectedKeys().hasOnly(['tugas', 'asas', 'akhir', 'tahunAjaran', 'updatedAt']))
+            )
           )
         ) &&
         incoming().createdAt == existing().createdAt &&
@@ -499,15 +561,67 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(rekapId);
     }
 
-    // Pengaturan Sekolah (Bobot Nilai Akhir & KKM): pengaturan/{pengaturanId}
+    // Pengaturan Sekolah (Bobot Nilai, KKM, & Periode Aktif): pengaturan/{pengaturanId}
     match /pengaturan/{pengaturanId} {
       allow get: if isVerifiedUser() && isValidId(pengaturanId) && (isAdmin() || hasActiveProfile());
       allow list: if false;
-      allow create, update: if isAdmin() &&
+      allow create: if isAdmin() &&
         incoming().updatedAt == request.time && (
           (pengaturanId == 'bobotNilai' && isValidBobotNilai(incoming())) ||
-          (pengaturanId == 'kkm' && isValidKkm(incoming()))
+          (pengaturanId == 'kkm' && isValidKkm(incoming())) ||
+          (pengaturanId == 'periodeAktif' && isValidPeriodeAktif(incoming()))
         );
+      allow update: if isAdmin() &&
+        incoming().updatedAt == request.time && (
+          (pengaturanId == 'bobotNilai' && isValidBobotNilai(incoming())) ||
+          (pengaturanId == 'kkm' && isValidKkm(incoming())) ||
+          (
+            pengaturanId == 'periodeAktif' &&
+            isValidPeriodeAktif(incoming())
+          )
+        );
+      allow delete: if false;
+    }
+
+    // Riwayat Pergantian Semester & Kenaikan Kelas (Khusus Admin): riwayatPeriode/{riwayatId}
+    match /riwayatPeriode/{riwayatId} {
+      allow get: if isAdmin() && isValidId(riwayatId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(riwayatId) &&
+        isValidRiwayatPeriode(incoming()) &&
+        incoming().createdAt <= request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(riwayatId) &&
+        isValidRiwayatPeriode(incoming()) &&
+        incoming().jenis == existing().jenis &&
+        incoming().dariTahunAjaran == existing().dariTahunAjaran &&
+        incoming().dariSemester == existing().dariSemester &&
+        incoming().keTahunAjaran == existing().keTahunAjaran &&
+        incoming().keSemester == existing().keSemester &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Arsip Daftar Siswa per Kelas per Periode (Khusus Admin): arsipKelas/{tahunAjaran_kelas}
+    match /arsipKelas/{arsipId} {
+      allow get: if isAdmin() && isValidId(arsipId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(arsipId) &&
+        isValidArsipKelas(incoming()) &&
+        arsipId == (incoming().tahunAjaran + '_' + incoming().kelas) &&
+        incoming().createdAt <= request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(arsipId) &&
+        isValidArsipKelas(incoming()) &&
+        incoming().tahunAjaran == existing().tahunAjaran &&
+        incoming().kelas == existing().kelas &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
       allow delete: if false;
     }
   }

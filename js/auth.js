@@ -50,6 +50,15 @@ import {
   resetStateAplikasi as resetRekapState
 } from './rekap.js';
 import { resetStateAplikasi as resetExcelState } from './excel.js';
+import {
+  initHalamanPeriode,
+  muatHalamanPeriode,
+  resetStateAplikasi as resetPeriodeState
+} from './periode.js';
+import {
+  initHalamanRestore,
+  resetStateAplikasi as resetRestoreState
+} from './restore.js';
 
 let halamanSudahDiinit = false;
 let authSequenceCounter = 0;
@@ -70,6 +79,8 @@ function resetSemuaStateAplikasi() {
   resetNilaiState();
   resetRekapState();
   resetExcelState();
+  resetPeriodeState();
+  resetRestoreState();
   tutupModal();
 
   const nameEl = document.getElementById('sidebar-teacher-name');
@@ -689,11 +700,14 @@ function inisialisasiSekali() {
   initHalamanAbsen();
   initHalamanNilai();
   initHalamanRekap();
+  initHalamanPeriode();
+  initHalamanRestore();
 
   onMenuChange((menu) => {
     if (menu === 'absen') muatHalamanAbsen();
     else if (menu === 'nilai') muatHalamanNilai();
     else if (menu === 'rekap') muatHalamanRekap();
+    else if (menu === 'data-periode') muatHalamanPeriode();
   });
 
   document.getElementById('btn-muat-ulang-data')?.addEventListener('click', async () => {

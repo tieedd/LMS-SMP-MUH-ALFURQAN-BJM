@@ -21,7 +21,7 @@ import {
   escapeHtml,
   tanggalHariIni,
   formatTanggalIndonesia,
-  getDaftarSiswa,
+  getDaftarSiswaAktif,
   getKelasInputDiizinkan,
   isAdmin,
   tampilkanSukses,
@@ -53,7 +53,7 @@ function getKelasTerpilih() {
 function getSiswaTersaring() {
   const kelas = getKelasTerpilih();
   if (!kelas) return [];
-  return getDaftarSiswa().filter((s) => s.kelas === kelas);
+  return getDaftarSiswaAktif().filter((s) => s.kelas === kelas);
 }
 
 function perbaruiBannerSudahAda(kelas, tanggal) {
@@ -171,7 +171,7 @@ function renderDaftarAbsen() {
     return;
   }
 
-  const semuaSiswa = getDaftarSiswa();
+  const semuaSiswa = getDaftarSiswaAktif();
   if (semuaSiswa.length === 0) {
     if (saveBar) saveBar.hidden = true;
     if (isAdmin()) {
@@ -407,7 +407,7 @@ export async function muatHalamanAbsen() {
 
 async function perbaruiRekapAbsenBulanan(kelas, bulan, prevRecords = {}, newRecords = {}) {
   const { db } = getFirebaseServices();
-  const siswaKelas = getDaftarSiswa().filter((s) => s.kelas === kelas);
+  const siswaKelas = getDaftarSiswaAktif().filter((s) => s.kelas === kelas);
   const siswaMap = new Map(siswaKelas.map((s) => [s.nis, s]));
   const rekapId = buatIdAman(`${kelas}_${bulan}`);
 

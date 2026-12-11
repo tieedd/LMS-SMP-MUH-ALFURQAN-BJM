@@ -20,10 +20,12 @@ import { SEKOLAH } from './config.js';
 import {
   DAFTAR_MAPEL_STANDAR,
   escapeHtml,
-  getDaftarSiswa,
+  getDaftarSiswaAktif,
   getDaftarMapelMaster,
   getKelasInputDiizinkan,
   getMapelInputDiizinkan,
+  getPeriodeAktif,
+  perbaruiTampilanPeriodeHeader,
   isAdmin,
   isGuru,
   tampilkanSukses,
@@ -44,8 +46,25 @@ let bobotNilai = { tugas: 60, asas: 40 };
 let bobotSudahDimuat = false;
 const cacheNilaiPerScope = new Map();
 let semuaNilaiCache = [];
-let nilaiDraft = new Map(); // nis -> { tugas, asas, akhir, exists }
+let nilaiDraft = new Map(); // nis -> { tugas, asas, akhir, exists, docId, hasTahunAjaran }
 let previewNilaiState = null;
+
+function cocokPeriodeNilai(record, tahunAjaran, semester, tahunAwal) {
+  const effTahun = record?.tahunAjaran || tahunAwal;
+  return effTahun === tahunAjaran && record?.semester === semester;
+}
+
+function cariDokumenNilaiCocok(daftar, { nis, kelas, mapel, semester, tahunAjaran, tahunAwal }) {
+  const kandidat = daftar.filter(
+    (n) =>
+      n.nis === nis &&
+      n.kelas === kelas &&
+      n.mapel === mapel &&
+      cocokPeriodeNilai(n, tahunAjaran, semester, tahunAwal)
+  );
+  if (kandidat.length === 0) return null;
+  return kandidat.find((n) => n.tahunAjaran === tahunAjaran) || kandidat[0];
+}
 
 function isPermissionDeniedError(error) {
   const code = String(error?.code || '').toLowerCase();
@@ -53,10 +72,10 @@ function isPermissionDeniedError(error) {
   return code === 'permission-denied' || msg.includes('missing or insufficient permissions');
 }
 
-function buatBatchNilai(db, list, mapel, semester) {
+function buatBatchNilai(db, list, mapel, semester, tahunAjaran) {
   const batch = writeBatch(db);
   list.forEach((item) => {
-    const nilaiId = buatIdAman(`${item.nis}_${mapel}_${semester}`);
+    const nilaiId = item.docId || buatIdAman(`${item.nis}_${mapel}_${semester}_${tahunAjaran}`);
     const ref = doc(db, 'nilai', nilaiId);
 
     if (item.exists) {
@@ -72,6 +91,7 @@ function buatBatchNilai(db, list, mapel, semester) {
         kelas: item.kelas,
         mapel,
         semester,
+        tahunAjaran,
         tugas: item.tugas,
         asas: item.asas,
         akhir: item.akhir,
@@ -83,7 +103,7 @@ function buatBatchNilai(db, list, mapel, semester) {
   return batch;
 }
 
-async function simpanNilaiBertahap({ db, items, mapel, semester, onProgress }) {
+async function simpanNilaiBertahap({ db, items, mapel, semester, tahunAjaran, onProgress }) {
   const total = items.length;
   const succeededItems = [];
   const failedItems = [];
@@ -97,7 +117,7 @@ async function simpanNilaiBertahap({ db, items, mapel, semester, onProgress }) {
     }
 
     try {
-      await buatBatchNilai(db, chunk, mapel, semester).commit();
+      await buatBatchNilai(db, chunk, mapel, semester, tahunAjaran).commit();
       succeededItems.push(...chunk);
       processed += chunk.length;
     } catch (chunkErr) {
@@ -107,9 +127,10 @@ async function simpanNilaiBertahap({ db, items, mapel, semester, onProgress }) {
           if (typeof onProgress === 'function') {
             onProgress(processed, total);
           }
-          const nilaiId = buatIdAman(`${singleItem.nis}_${mapel}_${semester}`);
+          const nilaiId =
+            singleItem.docId || buatIdAman(`${singleItem.nis}_${mapel}_${semester}_${tahunAjaran}`);
           try {
-            await buatBatchNilai(db, [singleItem], mapel, semester).commit();
+            await buatBatchNilai(db, [singleItem], mapel, semester, tahunAjaran).commit();
             succeededItems.push(singleItem);
           } catch (singleErr) {
             console.error('Gagal menyimpan nilai siswa:', {
@@ -124,7 +145,8 @@ async function simpanNilaiBertahap({ db, items, mapel, semester, onProgress }) {
         }
       } else {
         for (const singleItem of chunk) {
-          const nilaiId = buatIdAman(`${singleItem.nis}_${mapel}_${semester}`);
+          const nilaiId =
+            singleItem.docId || buatIdAman(`${singleItem.nis}_${mapel}_${semester}_${tahunAjaran}`);
           console.error('Gagal menyimpan nilai siswa:', {
             nis: singleItem.nis,
             nama: singleItem.nama,
@@ -142,7 +164,7 @@ async function simpanNilaiBertahap({ db, items, mapel, semester, onProgress }) {
   return { total, succeededItems, failedItems };
 }
 
-function perbaruiDraftUntukSiswaBerhasil(succeededItems) {
+function perbaruiDraftUntukSiswaBerhasil(succeededItems, mapel, semester, tahunAjaran) {
   succeededItems.forEach((item) => {
     const tugasStr = item.tugas !== null && item.tugas !== undefined ? String(item.tugas) : '';
     const asasStr = item.asas !== null && item.asas !== undefined ? String(item.asas) : '';
@@ -150,7 +172,9 @@ function perbaruiDraftUntukSiswaBerhasil(succeededItems) {
       tugas: tugasStr,
       asas: asasStr,
       akhir: hitungAkhir(tugasStr, asasStr),
-      exists: true
+      exists: true,
+      docId: item.docId || buatIdAman(`${item.nis}_${mapel}_${semester}_${tahunAjaran}`),
+      hasTahunAjaran: item.exists ? Boolean(item.hasTahunAjaran) : true
     });
   });
 }
@@ -159,14 +183,15 @@ function getNilaiScopeKey(kelas, mapel) {
   return isAdmin() ? `admin:${kelas}` : `guru:${kelas}:${mapel}`;
 }
 
-function perbaruiCacheNilaiSetelahSimpan(kelas, mapel, semester, daftarTersimpan) {
+function perbaruiCacheNilaiSetelahSimpan(kelas, mapel, semester, tahunAjaran, daftarTersimpan) {
   const scopeKey = getNilaiScopeKey(kelas, mapel);
   const baseList = [...(cacheNilaiPerScope.get(scopeKey) || semuaNilaiCache)];
   const mapById = new Map(baseList.map((n) => [n.id, n]));
 
   daftarTersimpan.forEach((item) => {
-    const nilaiId = buatIdAman(`${item.nis}_${mapel}_${semester}`);
-    mapById.set(nilaiId, {
+    const nilaiId = item.docId || buatIdAman(`${item.nis}_${mapel}_${semester}_${tahunAjaran}`);
+    const existingRec = mapById.get(nilaiId);
+    const nextRec = {
       id: nilaiId,
       nis: item.nis,
       kelas,
@@ -175,7 +200,13 @@ function perbaruiCacheNilaiSetelahSimpan(kelas, mapel, semester, daftarTersimpan
       tugas: item.tugas,
       asas: item.asas,
       akhir: item.akhir
-    });
+    };
+    if (existingRec?.tahunAjaran) {
+      nextRec.tahunAjaran = existingRec.tahunAjaran;
+    } else if (!item.exists || item.hasTahunAjaran) {
+      nextRec.tahunAjaran = tahunAjaran;
+    }
+    mapById.set(nilaiId, nextRec);
   });
 
   const updated = Array.from(mapById.values());
@@ -382,7 +413,7 @@ function sinkronkanDropdownMapelInput() {
 function getSiswaKelasNilai() {
   const kelas = document.getElementById('nilai-kelas')?.value || '';
   if (!kelas) return [];
-  return getDaftarSiswa().filter((s) => s.kelas === kelas);
+  return getDaftarSiswaAktif().filter((s) => s.kelas === kelas);
 }
 
 function isSkorValidString(raw) {
@@ -487,7 +518,7 @@ function renderInputNilai() {
     return;
   }
 
-  const semuaSiswa = getDaftarSiswa();
+  const semuaSiswa = getDaftarSiswaAktif();
   if (semuaSiswa.length === 0) {
     if (saveBar) saveBar.hidden = true;
     if (excelActions) excelActions.hidden = true;
@@ -687,22 +718,44 @@ function renderInputNilai() {
 function isiDraftDariFilterSaatIni() {
   const kelas = document.getElementById('nilai-kelas')?.value || '';
   const mapel = document.getElementById('nilai-mapel')?.value || '';
-  const semester = document.getElementById('nilai-semester')?.value || 'Ganjil';
+  const { tahunAjaran, semester, tahunAwal } = getPeriodeAktif();
+
+  const semSelect = document.getElementById('nilai-semester');
+  if (semSelect) semSelect.value = semester;
 
   const siswaList = getSiswaKelasNilai();
   nilaiDraft = new Map();
 
   siswaList.forEach((s) => {
-    const cocok = semuaNilaiCache.find(
-      (n) => n.nis === s.nis && n.kelas === kelas && n.mapel === mapel && n.semester === semester
-    );
+    const cocok = cariDokumenNilaiCocok(semuaNilaiCache, {
+      nis: s.nis,
+      kelas,
+      mapel,
+      semester,
+      tahunAjaran,
+      tahunAwal
+    });
     if (cocok) {
       const tugas = cocok.tugas !== null && cocok.tugas !== undefined ? String(cocok.tugas) : '';
       const asas = cocok.asas !== null && cocok.asas !== undefined ? String(cocok.asas) : '';
       const akhir = hitungAkhir(tugas, asas);
-      nilaiDraft.set(s.nis, { tugas, asas, akhir, exists: true });
+      nilaiDraft.set(s.nis, {
+        tugas,
+        asas,
+        akhir,
+        exists: true,
+        docId: cocok.id,
+        hasTahunAjaran: Boolean(cocok.tahunAjaran)
+      });
     } else {
-      nilaiDraft.set(s.nis, { tugas: '', asas: '', akhir: '', exists: false });
+      nilaiDraft.set(s.nis, {
+        tugas: '',
+        asas: '',
+        akhir: '',
+        exists: false,
+        docId: buatIdAman(`${s.nis}_${mapel}_${semester}_${tahunAjaran}`),
+        hasTahunAjaran: true
+      });
     }
   });
 
@@ -733,7 +786,7 @@ function renderPratinjauImportNilai() {
     return;
   }
 
-  const { fileName, kelas, mapel, semester, allRows, validRows, invalidRows } = previewNilaiState;
+  const { fileName, kelas, mapel, semester, tahunAjaran, allRows, validRows, invalidRows } = previewNilaiState;
   panel.hidden = false;
 
   const tampilAngka = (val) => (val === null || val === undefined || val === '' ? '-' : String(val));
@@ -787,7 +840,9 @@ function renderPratinjauImportNilai() {
       <div>
         <h2 class="section-subtitle">Pratinjau Impor Nilai: ${escapeHtml(fileName)}</h2>
         <p class="section-hint">
-          Kelas ${escapeHtml(kelas)} · ${escapeHtml(mapel)} · Semester ${escapeHtml(semester)}
+          Kelas ${escapeHtml(kelas)} · ${escapeHtml(mapel)} · TA ${escapeHtml(
+    tahunAjaran || getPeriodeAktif().tahunAjaran
+  )} · Semester ${escapeHtml(semester)}
         </p>
       </div>
       <div class="button-pair">
@@ -848,6 +903,10 @@ async function simpanHasilImportNilaiBatch() {
   if (!previewNilaiState || previewNilaiState.validRows.length === 0) return;
 
   const { kelas, mapel, semester, validRows } = previewNilaiState;
+  const periode = getPeriodeAktif();
+  const tahunAjaran = previewNilaiState.tahunAjaran || periode.tahunAjaran;
+  const tahunAwal = periode.tahunAwal;
+
   const btn = document.getElementById('btn-simpan-preview-nilai');
   if (btn) {
     btn.disabled = true;
@@ -855,17 +914,27 @@ async function simpanHasilImportNilaiBatch() {
   }
 
   const { db } = getFirebaseServices();
-  const itemsToSave = validRows.map((row) => ({
-    nis: row.nis,
-    nama: row.nama,
-    kelas,
-    tugas: row.tugas,
-    asas: row.asas,
-    akhir: row.akhir,
-    exists: semuaNilaiCache.some(
-      (n) => n.nis === row.nis && n.kelas === kelas && n.mapel === mapel && n.semester === semester
-    )
-  }));
+  const itemsToSave = validRows.map((row) => {
+    const cocok = cariDokumenNilaiCocok(semuaNilaiCache, {
+      nis: row.nis,
+      kelas,
+      mapel,
+      semester,
+      tahunAjaran,
+      tahunAwal
+    });
+    return {
+      nis: row.nis,
+      nama: row.nama,
+      kelas,
+      tugas: row.tugas,
+      asas: row.asas,
+      akhir: row.akhir,
+      exists: Boolean(cocok),
+      docId: cocok ? cocok.id : buatIdAman(`${row.nis}_${mapel}_${semester}_${tahunAjaran}`),
+      hasTahunAjaran: Boolean(cocok?.tahunAjaran)
+    };
+  });
 
   try {
     const { total, succeededItems, failedItems } = await simpanNilaiBertahap({
@@ -873,6 +942,7 @@ async function simpanHasilImportNilaiBatch() {
       items: itemsToSave,
       mapel,
       semester,
+      tahunAjaran,
       onProgress: (done, totalCount) => {
         if (btn) {
           btn.textContent = `Menyimpan ${done} dari ${totalCount} siswa...`;
@@ -881,8 +951,8 @@ async function simpanHasilImportNilaiBatch() {
     });
 
     if (succeededItems.length > 0) {
-      perbaruiCacheNilaiSetelahSimpan(kelas, mapel, semester, succeededItems);
-      perbaruiDraftUntukSiswaBerhasil(succeededItems);
+      perbaruiCacheNilaiSetelahSimpan(kelas, mapel, semester, tahunAjaran, succeededItems);
+      perbaruiDraftUntukSiswaBerhasil(succeededItems, mapel, semester, tahunAjaran);
     }
 
     if (failedItems.length === 0) {
@@ -991,9 +1061,24 @@ async function muatNilaiUntukFilterSaatIni(paksaMuatUlang = false) {
 }
 
 export async function muatHalamanNilai() {
+  perbaruiTampilanPeriodeHeader();
   await muatBobotNilai();
   sinkronkanDropdownMapelInput();
   await muatNilaiUntukFilterSaatIni();
+}
+
+export function resetCacheNilaiUntukPeriodeBaru() {
+  cacheNilaiPerScope.clear();
+  semuaNilaiCache = [];
+  nilaiDraft = new Map();
+  previewNilaiState = null;
+  const panel = document.getElementById('nilai-import-preview-panel');
+  if (panel) {
+    panel.hidden = true;
+    panel.innerHTML = '';
+  }
+  perbaruiTampilanPeriodeHeader();
+  tandaiRekapPerluRefresh('nilai');
 }
 
 function parseSkorOpsional(raw, namaSiswa, labelKomponen) {
@@ -1012,7 +1097,7 @@ function parseSkorOpsional(raw, namaSiswa, labelKomponen) {
 async function simpanSemuaNilai() {
   const kelas = document.getElementById('nilai-kelas')?.value || '';
   const mapel = document.getElementById('nilai-mapel')?.value || '';
-  const semester = document.getElementById('nilai-semester')?.value || 'Ganjil';
+  const { tahunAjaran, semester } = getPeriodeAktif();
 
   if (!kelas) {
     tampilkanError('Silakan pilih kelas terlebih dahulu.');
@@ -1051,7 +1136,9 @@ async function simpanSemuaNilai() {
       tugas: cekTugas.value,
       asas: cekAsas.value,
       akhir: Number(akhir),
-      exists: draft.exists
+      exists: Boolean(draft.exists),
+      docId: draft.docId || buatIdAman(`${s.nis}_${mapel}_${semester}_${tahunAjaran}`),
+      hasTahunAjaran: Boolean(draft.hasTahunAjaran)
     });
   }
 
@@ -1074,7 +1161,9 @@ async function simpanSemuaNilai() {
     tugas: item.tugas,
     asas: item.asas,
     akhir: item.akhir,
-    exists: item.exists
+    exists: item.exists,
+    docId: item.docId,
+    hasTahunAjaran: item.hasTahunAjaran
   }));
 
   try {
@@ -1083,6 +1172,7 @@ async function simpanSemuaNilai() {
       items: itemsToSave,
       mapel,
       semester,
+      tahunAjaran,
       onProgress: (done, totalCount) => {
         if (btn) {
           btn.textContent = `Menyimpan ${done} dari ${totalCount} siswa...`;
@@ -1091,8 +1181,8 @@ async function simpanSemuaNilai() {
     });
 
     if (succeededItems.length > 0) {
-      perbaruiCacheNilaiSetelahSimpan(kelas, mapel, semester, succeededItems);
-      perbaruiDraftUntukSiswaBerhasil(succeededItems);
+      perbaruiCacheNilaiSetelahSimpan(kelas, mapel, semester, tahunAjaran, succeededItems);
+      perbaruiDraftUntukSiswaBerhasil(succeededItems, mapel, semester, tahunAjaran);
       renderInputNilai();
     }
 
@@ -1125,14 +1215,13 @@ async function simpanSemuaNilai() {
 export function initHalamanNilai() {
   document.getElementById('nilai-kelas')?.addEventListener('change', () => muatNilaiUntukFilterSaatIni());
   document.getElementById('nilai-mapel')?.addEventListener('change', () => muatNilaiUntukFilterSaatIni());
-  document.getElementById('nilai-semester')?.addEventListener('change', isiDraftDariFilterSaatIni);
   document.getElementById('btn-simpan-nilai')?.addEventListener('click', simpanSemuaNilai);
   document.getElementById('btn-atur-bobot-nilai')?.addEventListener('click', bukaModalBobotNilai);
 
   document.getElementById('btn-template-nilai-excel')?.addEventListener('click', () => {
     const kelas = document.getElementById('nilai-kelas')?.value || '';
     const mapel = document.getElementById('nilai-mapel')?.value || '';
-    const semester = document.getElementById('nilai-semester')?.value || 'Ganjil';
+    const { tahunAjaran, semester } = getPeriodeAktif();
     const siswaList = getSiswaKelasNilai();
     if (!kelas || !mapel || siswaList.length === 0) {
       tampilkanError('Pilih kelas yang memiliki siswa dan mata pelajaran terlebih dahulu.');
@@ -1143,7 +1232,7 @@ export function initHalamanNilai() {
         siswaList,
         kelasLabel: kelas,
         mapelLabel: mapel,
-        semesterLabel: semester
+        semesterLabel: `${semester}_${tahunAjaran}`
       });
       tampilkanSukses(`Template nilai "${fileName}" berhasil diunduh.`);
     } catch (err) {
@@ -1158,7 +1247,7 @@ export function initHalamanNilai() {
 
     const kelas = document.getElementById('nilai-kelas')?.value || '';
     const mapel = document.getElementById('nilai-mapel')?.value || '';
-    const semester = document.getElementById('nilai-semester')?.value || 'Ganjil';
+    const { tahunAjaran, semester } = getPeriodeAktif();
     const siswaList = getSiswaKelasNilai();
 
     if (!kelas || !mapel || siswaList.length === 0) {
@@ -1179,6 +1268,7 @@ export function initHalamanNilai() {
         kelas,
         mapel,
         semester,
+        tahunAjaran,
         allRows,
         validRows,
         invalidRows

@@ -21,7 +21,7 @@ import {
   tanggalHariIni,
   formatTanggalIndonesia,
   formatBulanIndonesia,
-  getDaftarSiswa,
+  getDaftarSiswaAktif,
   getDaftarMapelMaster,
   getProfilPengguna,
   getPeranPengguna,
@@ -29,14 +29,22 @@ import {
   getMapelYangDiizinkan,
   getMapelInputDiizinkan,
   getKelasPerwalian,
+  getPeriodeAktif,
+  perbaruiTampilanPeriodeHeader,
   punyaKelasPerwalian,
   adalahWaliSaja,
   isAdmin,
   tampilkanSukses,
   tampilkanError,
+  bukaModal,
+  tutupModal,
   ambilDanResetRefreshRekap
 } from './ui.js';
-import { exportRekapAbsenExcel, exportRekapNilaiExcel } from './excel.js';
+import {
+  exportRekapAbsenExcel,
+  exportRekapNilaiExcel,
+  exportRekapNilaiSemuaKelasExcel
+} from './excel.js';
 
 const KKM_STORAGE_KEY = 'al_furqan_rekap_kkm';
 
@@ -368,7 +376,7 @@ function hitungRekapAbsen() {
   const { months } = getPeriodeAbsenTerpilih();
   const monthsSet = new Set(months);
 
-  const semuaSiswa = getDaftarSiswa();
+  const semuaSiswa = getDaftarSiswaAktif();
   const siswaList = kelas ? semuaSiswa.filter((s) => s.kelas === kelas) : semuaSiswa;
 
   // Indeks dokumen rekapAbsen per kelas
@@ -678,8 +686,12 @@ function sinkronDropdownMapelRekap() {
 
   const mapelSet = new Set();
   if (bolehSemuaMapel) {
+    const { tahunAjaran, semester, tahunAwal } = getPeriodeAktif();
     cacheNilai.forEach((n) => {
-      if (n.mapel) mapelSet.add(n.mapel);
+      const effTahun = n.tahunAjaran || tahunAwal;
+      if (effTahun === tahunAjaran && n.semester === semester && n.mapel) {
+        mapelSet.add(n.mapel);
+      }
     });
     getDaftarMapelMaster().forEach((m) => {
       if (m.nama) mapelSet.add(m.nama);
@@ -809,19 +821,20 @@ async function muatDataRekapNilai(paksaMuatUlang = false) {
 function hitungRekapNilai() {
   const kelas = document.getElementById('rekap-nilai-kelas')?.value || '';
   const mapel = document.getElementById('rekap-nilai-mapel')?.value || '';
-  const semester = document.getElementById('rekap-nilai-semester')?.value || '';
+  const { tahunAjaran, semester, tahunAwal } = getPeriodeAktif();
   const urut = document.getElementById('rekap-nilai-urut')?.value || 'rank';
   const kkm = getNilaiKkmSaatIni();
 
-  const semuaSiswa = getDaftarSiswa();
+  const semuaSiswa = getDaftarSiswaAktif();
   const siswaList = kelas ? semuaSiswa.filter((s) => s.kelas === kelas) : semuaSiswa;
 
   const rawRows = siswaList.map((s) => {
     const records = cacheNilai.filter((n) => {
       const cocokSiswa = n.nis === s.nis;
       const cocokMapel = !mapel || n.mapel === mapel;
-      const cocokSem = !semester || n.semester === semester;
-      return cocokSiswa && cocokMapel && cocokSem;
+      const effTahun = n.tahunAjaran || tahunAwal;
+      const cocokPeriode = effTahun === tahunAjaran && n.semester === semester;
+      return cocokSiswa && cocokMapel && cocokPeriode;
     });
 
     if (records.length === 1 && mapel && semester) {
@@ -951,7 +964,7 @@ function renderRekapNilai() {
 
   const kelas = document.getElementById('rekap-nilai-kelas')?.value || '';
   const mapel = document.getElementById('rekap-nilai-mapel')?.value || '';
-  const semester = document.getElementById('rekap-nilai-semester')?.value || '';
+  const { tahunAjaran, semester } = getPeriodeAktif();
 
   const { rows, kkm, stats } = hitungRekapNilai();
 
@@ -1010,7 +1023,7 @@ function renderRekapNilai() {
       <p class="print-meta">
         Kelas: ${kelas ? `Kelas ${escapeHtml(kelas)}` : 'Semua Kelas'} &nbsp;|&nbsp;
         Mapel: ${escapeHtml(mapel || 'Semua Mata Pelajaran')} &nbsp;|&nbsp;
-        Periode: ${escapeHtml(semester ? `Semester ${semester}` : 'Semua Semester')} &nbsp;|&nbsp;
+        Periode: TA ${escapeHtml(tahunAjaran)} · Semester ${escapeHtml(semester)} &nbsp;|&nbsp;
         KKM: ${kkm} &nbsp;|&nbsp;
         Tanggal Cetak: ${escapeHtml(formatTanggalIndonesia(tanggalHariIni()))}
       </p>
@@ -1159,6 +1172,7 @@ function aturTabRekap(tab) {
 }
 
 export async function muatHalamanRekap() {
+  perbaruiTampilanPeriodeHeader();
   await muatKkmAwal();
   if (tabRekapAktif === 'absen') {
     await muatDataRekapAbsen();
@@ -1263,15 +1277,16 @@ export function initHalamanRekap() {
       }
       const kelas = document.getElementById('rekap-nilai-kelas')?.value || '';
       const mapel = document.getElementById('rekap-nilai-mapel')?.value || '';
-      const semester = document.getElementById('rekap-nilai-semester')?.value || '';
+      const { tahunAjaran, semester } = getPeriodeAktif();
       const fileName = exportRekapNilaiExcel({
         rows,
         kelasRaw: kelas,
         kelasLabel: kelas ? `Kelas ${kelas}` : 'Semua Kelas',
         mapelRaw: mapel,
         mapelLabel: mapel || 'Semua Mata Pelajaran',
+        tahunAjaran,
         semesterRaw: semester,
-        semesterLabel: semester || 'Semua Semester',
+        semesterLabel: `TA ${tahunAjaran} · Semester ${semester}`,
         tanggalCetakLabel: formatTanggalIndonesia(tanggalHariIni()),
         kkm,
         stats
@@ -1281,6 +1296,11 @@ export function initHalamanRekap() {
       tampilkanError(pesanRamahError(err));
     }
   });
+
+  // Unduh Rekap Nilai Semua Kelas (Khusus Admin)
+  document
+    .getElementById('btn-export-rekap-semua-kelas')
+    ?.addEventListener('click', bukaModalRekapNilaiSemuaKelas);
 
   // Cetak Rekap Nilai
   document.getElementById('btn-cetak-rekap-nilai')?.addEventListener('click', () => {
@@ -1293,6 +1313,296 @@ export function initHalamanRekap() {
   });
 
   aturTabRekap(tabRekapAktif);
+}
+
+async function bukaModalRekapNilaiSemuaKelas() {
+  if (!isAdmin()) {
+    tampilkanError('Hanya Admin sekolah yang dapat mengunduh rekap nilai semua kelas.');
+    return;
+  }
+
+  const triggerBtn = document.getElementById('btn-export-rekap-semua-kelas');
+  const labelAwal = triggerBtn ? triggerBtn.textContent : 'Unduh Rekap Nilai Semua Kelas';
+  if (triggerBtn) {
+    triggerBtn.disabled = true;
+    triggerBtn.textContent = 'Menyiapkan...';
+  }
+
+  const { db } = getFirebaseServices();
+  const periodeAktif = getPeriodeAktif();
+
+  const tahunSet = new Set();
+  if (periodeAktif.tahunAjaran) tahunSet.add(periodeAktif.tahunAjaran);
+  if (periodeAktif.tahunAwal) tahunSet.add(periodeAktif.tahunAwal);
+
+  let semuaNilaiServer = [];
+  let semuaMapelServer = [];
+  let semuaSiswaServer = [];
+  let semuaKelasServer = [];
+
+  try {
+    const [arsipSnap, riwayatSnap, nilaiSnap, mapelSnap, siswaSnap, kelasSnap] = await Promise.all([
+      getDocs(collection(db, 'arsipKelas')),
+      getDocs(collection(db, 'riwayatPeriode')),
+      getDocs(collection(db, 'nilai')),
+      getDocs(collection(db, 'mapel')),
+      getDocs(collection(db, 'siswa')),
+      getDocs(collection(db, 'kelas'))
+    ]);
+
+    arsipSnap.forEach((d) => {
+      const ta = String(d.data()?.tahunAjaran || '').trim();
+      if (/^\d{4}-\d{4}$/.test(ta)) tahunSet.add(ta);
+    });
+
+    riwayatSnap.forEach((d) => {
+      const data = d.data() || {};
+      if (/^\d{4}-\d{4}$/.test(String(data.dariTahunAjaran || ''))) {
+        tahunSet.add(data.dariTahunAjaran);
+      }
+      if (/^\d{4}-\d{4}$/.test(String(data.keTahunAjaran || ''))) {
+        tahunSet.add(data.keTahunAjaran);
+      }
+    });
+
+    nilaiSnap.forEach((d) => {
+      const data = { id: d.id, ...d.data() };
+      semuaNilaiServer.push(data);
+      const effTa = String(data.tahunAjaran || periodeAktif.tahunAwal || '').trim();
+      if (/^\d{4}-\d{4}$/.test(effTa)) tahunSet.add(effTa);
+    });
+
+    mapelSnap.forEach((d) => {
+      const nama = String(d.data()?.nama || '').trim();
+      if (nama) semuaMapelServer.push(nama);
+    });
+
+    siswaSnap.forEach((d) => {
+      const data = d.data() || {};
+      semuaSiswaServer.push({
+        nis: d.id,
+        nama: data.nama || d.id,
+        kelas: data.kelas || '',
+        status: data.status === 'lulus' ? 'lulus' : 'aktif'
+      });
+    });
+
+    kelasSnap.forEach((d) => {
+      const namaKelas = String(d.data()?.nama || d.id || '').trim();
+      if (namaKelas) semuaKelasServer.push(namaKelas);
+    });
+  } catch (error) {
+    if (triggerBtn) {
+      triggerBtn.disabled = false;
+      triggerBtn.textContent = labelAwal;
+    }
+    try {
+      handleFirestoreError(error, OperationType.LIST, 'nilai/arsipKelas');
+    } catch (wrapped) {
+      tampilkanError(pesanRamahError(wrapped));
+    }
+    return;
+  }
+
+  if (triggerBtn) {
+    triggerBtn.disabled = false;
+    triggerBtn.textContent = labelAwal;
+  }
+
+  const daftarTahun = Array.from(tahunSet).sort((a, b) => b.localeCompare(a, 'id'));
+
+  const form = document.createElement('form');
+  form.className = 'email-form';
+  form.style.marginTop = '0';
+
+  const opsiTahunHtml = daftarTahun
+    .map(
+      (ta) =>
+        `<option value="${escapeHtml(ta)}" ${
+          ta === periodeAktif.tahunAjaran ? 'selected' : ''
+        }>TA ${escapeHtml(ta)}${ta === periodeAktif.tahunAjaran ? ' (Aktif)' : ''}</option>`
+    )
+    .join('');
+
+  form.innerHTML = `
+    <p style="margin:0; color:var(--text-secondary);">
+      Unduh rekap nilai lengkap semua mata pelajaran dalam 1 file Excel (1 sheet per kelas).
+      Untuk periode lama, daftar siswa dan kelas disusun sesuai arsip periode tersebut.
+    </p>
+    <div class="filter-grid">
+      <div class="form-group">
+        <label for="modal-rekap-semua-ta" class="form-label">Tahun Ajaran</label>
+        <select id="modal-rekap-semua-ta" class="form-input" required>
+          ${opsiTahunHtml}
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="modal-rekap-semua-smt" class="form-label">Semester</label>
+        <select id="modal-rekap-semua-smt" class="form-input" required>
+          <option value="Ganjil" ${periodeAktif.semester === 'Ganjil' ? 'selected' : ''}>Ganjil</option>
+          <option value="Genap" ${periodeAktif.semester === 'Genap' ? 'selected' : ''}>Genap</option>
+        </select>
+      </div>
+    </div>
+    <p id="modal-rekap-semua-info" class="section-hint" style="margin:0;"></p>
+    <div class="modal-footer">
+      <button type="button" id="btn-batal-rekap-semua" class="btn btn-secondary">Batal</button>
+      <button type="submit" id="btn-submit-rekap-semua" class="btn btn-primary">
+        Unduh File Excel
+      </button>
+    </div>
+  `;
+
+  const taSelect = form.querySelector('#modal-rekap-semua-ta');
+  const smtSelect = form.querySelector('#modal-rekap-semua-smt');
+  const infoEl = form.querySelector('#modal-rekap-semua-info');
+
+  function perbaruiInfoModal() {
+    if (!infoEl) return;
+    const ta = taSelect?.value || '';
+    if (ta === periodeAktif.tahunAjaran) {
+      infoEl.textContent =
+        'Menggunakan daftar siswa aktif dan kelas pada tahun ajaran berjalan.';
+    } else {
+      infoEl.textContent =
+        'Menggunakan arsip daftar siswa per kelas dari periode lama yang dipilih.';
+    }
+  }
+
+  taSelect?.addEventListener('change', perbaruiInfoModal);
+  perbaruiInfoModal();
+
+  form.querySelector('#btn-batal-rekap-semua')?.addEventListener('click', tutupModal);
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const tahunAjaran = taSelect?.value || periodeAktif.tahunAjaran;
+    const semester = smtSelect?.value === 'Genap' ? 'Genap' : 'Ganjil';
+    const submitBtn = form.querySelector('#btn-submit-rekap-semua');
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Menyusun Excel...';
+    }
+
+    try {
+      const nilaiPeriode = semuaNilaiServer.filter((n) => {
+        const effTa = n.tahunAjaran || periodeAktif.tahunAwal;
+        return effTa === tahunAjaran && n.semester === semester;
+      });
+
+      const mapelSet = new Set(semuaMapelServer);
+      nilaiPeriode.forEach((n) => {
+        if (n.mapel) mapelSet.add(String(n.mapel).trim());
+      });
+      if (mapelSet.size === 0) {
+        getDaftarMapelMaster().forEach((m) => {
+          if (m.nama) mapelSet.add(m.nama);
+        });
+      }
+      const mapelList = Array.from(mapelSet)
+        .filter(Boolean)
+        .sort((a, b) => a.localeCompare(b, 'id'));
+
+      if (mapelList.length === 0) {
+        tampilkanError('Belum ada daftar mata pelajaran untuk disusun ke rekap Excel.');
+        return;
+      }
+
+      const siswaNamaMap = new Map(semuaSiswaServer.map((s) => [s.nis, s.nama]));
+      const rosterPerKelas = new Map(); // kelas -> Map<nis, { nis, nama }>
+
+      const tambahSiswaKeRoster = (kelas, nis, nama) => {
+        if (!kelas || !nis) return;
+        if (!rosterPerKelas.has(kelas)) rosterPerKelas.set(kelas, new Map());
+        const m = rosterPerKelas.get(kelas);
+        if (!m.has(nis)) {
+          m.set(nis, { nis, nama: nama || siswaNamaMap.get(nis) || nis });
+        }
+      };
+
+      if (tahunAjaran === periodeAktif.tahunAjaran) {
+        semuaKelasServer.forEach((k) => {
+          if (!rosterPerKelas.has(k)) rosterPerKelas.set(k, new Map());
+        });
+        semuaSiswaServer.forEach((s) => {
+          if (s.status === 'lulus') return;
+          tambahSiswaKeRoster(s.kelas, s.nis, s.nama);
+        });
+      } else {
+        const arsipPeriodeSnap = await getDocs(
+          query(collection(db, 'arsipKelas'), where('tahunAjaran', '==', tahunAjaran))
+        );
+        if (!arsipPeriodeSnap.empty) {
+          arsipPeriodeSnap.forEach((d) => {
+            const data = d.data() || {};
+            const kelas = String(data.kelas || '').trim();
+            if (!kelas) return;
+            if (!rosterPerKelas.has(kelas)) rosterPerKelas.set(kelas, new Map());
+            const daftar = Array.isArray(data.siswa) ? data.siswa : [];
+            daftar.forEach((item) => {
+              tambahSiswaKeRoster(kelas, item?.nis, item?.nama);
+            });
+          });
+        } else {
+          // Fallback hanya bila arsipKelas belum pernah tersimpan untuk periode lama
+          nilaiPeriode.forEach((n) => {
+            tambahSiswaKeRoster(n.kelas, n.nis, siswaNamaMap.get(n.nis) || n.nis);
+          });
+        }
+      }
+
+      const kelasUrut = Array.from(rosterPerKelas.keys())
+        .filter(Boolean)
+        .sort((a, b) => a.localeCompare(b, 'id', { numeric: true }));
+
+      if (kelasUrut.length === 0) {
+        tampilkanError(
+          `Belum ada data kelas atau arsip siswa untuk TA ${tahunAjaran} Semester ${semester}.`
+        );
+        return;
+      }
+
+      const classSheets = kelasUrut.map((kelas) => {
+        const siswaList = Array.from(rosterPerKelas.get(kelas).values()).sort((a, b) =>
+          String(a.nama || '').localeCompare(String(b.nama || ''), 'id')
+        );
+        const nilaiMap = new Map();
+        nilaiPeriode.forEach((n) => {
+          if (n.kelas === kelas && n.nis && n.mapel) {
+            nilaiMap.set(`${n.nis}\u0000${n.mapel}`, n);
+          }
+        });
+        return { kelas, siswaList, nilaiMap };
+      });
+
+      const fileName = exportRekapNilaiSemuaKelasExcel({
+        tahunAjaran,
+        semester,
+        classSheets,
+        mapelList,
+        tanggalCetakLabel: formatTanggalIndonesia(tanggalHariIni())
+      });
+
+      tutupModal();
+      tampilkanSukses(`Rekap nilai semua kelas berhasil diunduh: "${fileName}".`);
+    } catch (error) {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'arsipKelas/nilai');
+      } catch (wrapped) {
+        tampilkanError(pesanRamahError(wrapped));
+      }
+    } finally {
+      if (submitBtn && submitBtn.isConnected) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Unduh File Excel';
+      }
+    }
+  });
+
+  bukaModal({
+    title: 'Unduh Rekap Nilai Semua Kelas',
+    bodyElement: form
+  });
 }
 
 export function resetStateAplikasi() {

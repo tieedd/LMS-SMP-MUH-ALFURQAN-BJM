@@ -43,8 +43,29 @@ let profilPengguna = null;
 let menuAktif = 'absen';
 let previewImportState = null;
 let previewImportGuruState = null;
+let backupPromosiSudahDiunduh = false;
 const menuChangeCallbacks = [];
 const rekapPerluRefresh = { absen: true, nilai: true };
+
+function getDefaultTahunAjaran() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = now.getMonth() + 1;
+  return m >= 7 ? `${y}-${y + 1}` : `${y - 1}-${y}`;
+}
+
+function getDefaultSemester() {
+  const m = new Date().getMonth() + 1;
+  return m >= 7 ? 'Ganjil' : 'Genap';
+}
+
+let periodeAktif = {
+  tahunAjaran: getDefaultTahunAjaran(),
+  semester: getDefaultSemester(),
+  tahunAwal: getDefaultTahunAjaran(),
+  sudahDiatur: false
+};
+let periodeSudahDimuat = false;
 
 const JUDUL_HALAMAN_HP = {
   absen: `${APP_SHORT_NAME} · Absen Siswa`,
@@ -55,6 +76,7 @@ const JUDUL_HALAMAN_HP = {
   'data-akademik': `${APP_SHORT_NAME} · Kelas & Mapel`,
   'data-akun': `${APP_SHORT_NAME} · Akun Guru`,
   'data-cadangan': `${APP_SHORT_NAME} · Cadangan Data`,
+  'data-periode': `${APP_SHORT_NAME} · Periode & Naik Kelas`,
   panduan: `${APP_SHORT_NAME} · Panduan Guru`
 };
 
@@ -418,6 +440,18 @@ export function terapkanTampilanPeran() {
     }
   });
 
+  const btnHeaderPeriode = document.getElementById('btn-header-periode');
+  if (btnHeaderPeriode) {
+    btnHeaderPeriode.hidden = !adminMode;
+  }
+
+  const btnExportSemuaKelas = document.getElementById('btn-export-rekap-semua-kelas');
+  if (btnExportSemuaKelas) {
+    btnExportSemuaKelas.hidden = !adminMode;
+  }
+
+  perbaruiTampilanPeriodeHeader();
+
   if (!adminMode) {
     if (descEl) {
       if (waliSaja) {
@@ -447,7 +481,8 @@ export function aturMenuAktif(menu) {
     (menu === 'data' ||
       menu === 'data-akademik' ||
       menu === 'data-akun' ||
-      menu === 'data-cadangan')
+      menu === 'data-cadangan' ||
+      menu === 'data-periode')
   ) {
     menu = 'data-siswa';
   }
@@ -468,7 +503,10 @@ export function aturMenuAktif(menu) {
       if (adminMode) {
         aktif = menu === 'data' || menu === 'data-cadangan';
         parentAktif =
-          menu === 'data-siswa' || menu === 'data-akademik' || menu === 'data-akun';
+          menu === 'data-siswa' ||
+          menu === 'data-akademik' ||
+          menu === 'data-akun' ||
+          menu === 'data-periode';
       } else {
         aktif = menu === 'data-siswa';
       }
@@ -493,6 +531,7 @@ export function aturMenuAktif(menu) {
     'data-akademik': document.getElementById('halaman-akademik'),
     'data-akun': document.getElementById('halaman-akun'),
     'data-cadangan': document.getElementById('halaman-cadangan'),
+    'data-periode': document.getElementById('halaman-periode'),
     panduan: document.getElementById('halaman-panduan')
   };
 
@@ -552,6 +591,112 @@ export function initNavigasi() {
       if (e.target === overlay) tutupModal();
     });
   }
+
+  document.getElementById('btn-header-periode')?.addEventListener('click', () => {
+    if (isAdmin()) aturMenuAktif('data-periode');
+  });
+}
+
+// ==========================================================================
+// Pengelolaan Periode Aktif & Status Cadangan Promosi
+// ==========================================================================
+
+export function getPeriodeAktif() {
+  return { ...periodeAktif };
+}
+
+export function setPeriodeAktifLokal(nextPeriode) {
+  const ta = String(nextPeriode?.tahunAjaran || getDefaultTahunAjaran()).trim();
+  const smt = nextPeriode?.semester === 'Genap' ? 'Genap' : 'Ganjil';
+  const taAwal = String(nextPeriode?.tahunAwal || ta).trim();
+  periodeAktif = {
+    tahunAjaran: ta,
+    semester: smt,
+    tahunAwal: taAwal,
+    sudahDiatur: Boolean(nextPeriode?.sudahDiatur ?? true)
+  };
+  periodeSudahDimuat = true;
+  tandaiRekapPerluRefresh('nilai');
+  perbaruiTampilanPeriodeHeader();
+}
+
+export function perbaruiTampilanPeriodeHeader() {
+  const { tahunAjaran, semester, sudahDiatur } = periodeAktif;
+  const teksDesktop = `Tahun Ajaran ${tahunAjaran} · Semester ${semester}${
+    sudahDiatur ? '' : ' (Bawaan — belum disimpan Admin)'
+  }`;
+  const teksRingkas = `TA ${tahunAjaran} · ${semester}`;
+
+  const desktopEl = document.getElementById('desktop-periode-label');
+  const sidebarEl = document.getElementById('sidebar-periode-label');
+  const mobileEl = document.getElementById('mobile-periode-label');
+  const nilaiInfoEl = document.getElementById('nilai-periode-info');
+  const nilaiSmtSelect = document.getElementById('nilai-semester');
+  const rekapNilaiSmtSelect = document.getElementById('rekap-nilai-semester');
+
+  if (desktopEl) desktopEl.textContent = teksDesktop;
+  if (sidebarEl) sidebarEl.textContent = `Periode: ${teksRingkas}`;
+  if (mobileEl) mobileEl.textContent = `Periode: ${teksRingkas}`;
+  if (nilaiInfoEl) nilaiInfoEl.textContent = `TA ${tahunAjaran} · Semester ${semester}`;
+
+  if (nilaiSmtSelect) {
+    nilaiSmtSelect.value = semester;
+  }
+  if (rekapNilaiSmtSelect) {
+    rekapNilaiSmtSelect.innerHTML = `<option value="${escapeHtml(
+      semester
+    )}">TA ${escapeHtml(tahunAjaran)} · ${escapeHtml(semester)}</option>`;
+    rekapNilaiSmtSelect.value = semester;
+    rekapNilaiSmtSelect.disabled = true;
+  }
+}
+
+export async function muatPeriodeAktif({ paksa = false, throwOnError = false } = {}) {
+  if (periodeSudahDimuat && !paksa) {
+    perbaruiTampilanPeriodeHeader();
+    return getPeriodeAktif();
+  }
+
+  const { db } = getFirebaseServices();
+  try {
+    const snap = await getDoc(doc(db, 'pengaturan', 'periodeAktif'));
+    if (snap.exists()) {
+      const d = snap.data() || {};
+      const ta = /^\d{4}-\d{4}$/.test(String(d.tahunAjaran || ''))
+        ? d.tahunAjaran
+        : getDefaultTahunAjaran();
+      const smt = d.semester === 'Genap' ? 'Genap' : 'Ganjil';
+      const taAwal = /^\d{4}-\d{4}$/.test(String(d.tahunAwal || '')) ? d.tahunAwal : ta;
+      periodeAktif = {
+        tahunAjaran: ta,
+        semester: smt,
+        tahunAwal: taAwal,
+        sudahDiatur: true
+      };
+    } else {
+      const taDefault = getDefaultTahunAjaran();
+      periodeAktif = {
+        tahunAjaran: taDefault,
+        semester: getDefaultSemester(),
+        tahunAwal: taDefault,
+        sudahDiatur: false
+      };
+    }
+    periodeSudahDimuat = true;
+  } catch (error) {
+    if (throwOnError) throw error;
+  }
+
+  perbaruiTampilanPeriodeHeader();
+  return getPeriodeAktif();
+}
+
+export function apakahCadanganPromosiSudahDiunduh() {
+  return backupPromosiSudahDiunduh;
+}
+
+export function resetStatusCadanganPromosi() {
+  backupPromosiSudahDiunduh = false;
 }
 
 // ==========================================================================
@@ -560,6 +705,10 @@ export function initNavigasi() {
 
 export function getDaftarSiswa() {
   return daftarSiswa;
+}
+
+export function getDaftarSiswaAktif() {
+  return daftarSiswa.filter((s) => s.status !== 'lulus');
 }
 
 export function getDaftarKelasMaster() {
@@ -718,6 +867,7 @@ export async function muatDataSiswa({ throwOnError = false } = {}) {
   const role = getPeranPengguna();
   const kelasDiizinkan = getKelasYangDiizinkan();
 
+  await muatPeriodeAktif({ throwOnError });
   await muatDataKelasDanMapel({ throwOnError });
 
   if (Array.isArray(kelasDiizinkan) && kelasDiizinkan.length === 0) {
@@ -738,7 +888,9 @@ export async function muatDataSiswa({ throwOnError = false } = {}) {
           nis: d.id,
           nama: data.nama || '',
           kelas: data.kelas || '',
-          jk: data.jk || data.jenisKelamin || 'L'
+          jk: data.jk || data.jenisKelamin || 'L',
+          status: data.status === 'lulus' ? 'lulus' : 'aktif',
+          lulusTahun: typeof data.lulusTahun === 'string' ? data.lulusTahun : ''
         });
       });
     } else if (Array.isArray(kelasDiizinkan) && kelasDiizinkan.length > 0) {
@@ -754,7 +906,9 @@ export async function muatDataSiswa({ throwOnError = false } = {}) {
             nis: d.id,
             nama: data.nama || '',
             kelas: data.kelas || '',
-            jk: data.jk || data.jenisKelamin || 'L'
+            jk: data.jk || data.jenisKelamin || 'L',
+            status: data.status === 'lulus' ? 'lulus' : 'aktif',
+            lulusTahun: typeof data.lulusTahun === 'string' ? data.lulusTahun : ''
           });
         });
       });
@@ -788,6 +942,7 @@ export async function muatDataSiswa({ throwOnError = false } = {}) {
 export async function isiKelasDanMapelAwal() {
   if (!isAdmin()) return;
   const { db } = getFirebaseServices();
+  const taAktif = getPeriodeAktif().tahunAjaran;
 
   try {
     const batch = writeBatch(db);
@@ -796,7 +951,7 @@ export async function isiKelasDanMapelAwal() {
         batch.set(doc(db, 'kelas', k), {
           nama: k,
           waliKelas: '',
-          tahunAjaran: '2026/2027',
+          tahunAjaran: taAktif,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp()
         });
@@ -833,6 +988,7 @@ export async function isiDataContohSiswa() {
   }
 
   const { db } = getFirebaseServices();
+  const taAktif = getPeriodeAktif().tahunAjaran;
 
   try {
     const batch = writeBatch(db);
@@ -842,7 +998,7 @@ export async function isiDataContohSiswa() {
         batch.set(doc(db, 'kelas', k), {
           nama: k,
           waliKelas: '',
-          tahunAjaran: '2026/2027',
+          tahunAjaran: taAktif,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp()
         });
@@ -854,6 +1010,8 @@ export async function isiDataContohSiswa() {
         nama: s.nama,
         kelas: s.kelas,
         jk: s.jk,
+        status: 'aktif',
+        lulusTahun: '',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });
@@ -941,6 +1099,17 @@ function bukaFormSiswa(siswaEdit = null) {
         <option value="P" ${siswaEdit?.jk === 'P' ? 'selected' : ''}>P — Perempuan</option>
       </select>
     </div>
+    ${
+      isEdit && siswaEdit?.status === 'lulus'
+        ? `<div class="form-group">
+            <label for="modal-siswa-status" class="form-label">Status Siswa</label>
+            <select id="modal-siswa-status" class="form-input">
+              <option value="lulus" selected>Lulus / Alumni (${escapeHtml(siswaEdit?.lulusTahun || '-')})</option>
+              <option value="aktif">Aktifkan Kembali</option>
+            </select>
+          </div>`
+        : ''
+    }
     <div class="modal-footer">
       <button type="button" id="btn-batal-form-siswa" class="btn btn-secondary">Batal</button>
       <button type="submit" id="btn-simpan-form-siswa" class="btn btn-primary">
@@ -957,6 +1126,8 @@ function bukaFormSiswa(siswaEdit = null) {
     const nama = form.querySelector('#modal-siswa-nama').value.trim();
     const kelas = form.querySelector('#modal-siswa-kelas').value.trim();
     const jk = form.querySelector('#modal-siswa-jk').value;
+    const statusSelect = form.querySelector('#modal-siswa-status');
+    const statusBaru = statusSelect ? statusSelect.value : siswaEdit?.status || 'aktif';
 
     if (!/^[a-zA-Z0-9_-]+$/.test(nis)) {
       tampilkanError(
@@ -981,12 +1152,17 @@ function bukaFormSiswa(siswaEdit = null) {
 
     try {
       if (isEdit) {
-        await updateDoc(doc(db, 'siswa', siswaEdit.id), {
+        const updatePayload = {
           nama,
           kelas,
           jk,
           updatedAt: serverTimestamp()
-        });
+        };
+        if (statusSelect) {
+          updatePayload.status = statusBaru;
+          updatePayload.lulusTahun = statusBaru === 'lulus' ? siswaEdit?.lulusTahun || '' : '';
+        }
+        await updateDoc(doc(db, 'siswa', siswaEdit.id), updatePayload);
         tampilkanSukses(`Data siswa ${nama} berhasil diperbarui.`);
       } else {
         const ref = doc(db, 'siswa', nis);
@@ -1003,6 +1179,8 @@ function bukaFormSiswa(siswaEdit = null) {
           nama,
           kelas,
           jk,
+          status: 'aktif',
+          lulusTahun: '',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp()
         });
@@ -1222,6 +1400,7 @@ async function simpanHasilImportBatch() {
     const chunkSize = 500;
 
     // 1. Simpan kelas baru lebih dulu agar lolos validasi kelasExists() pada rules siswa
+    const taAktif = getPeriodeAktif().tahunAjaran;
     for (let i = 0; i < kelasBaruNamaList.length; i += chunkSize) {
       const chunkKelas = kelasBaruNamaList.slice(i, i + chunkSize);
       const batchKelas = writeBatch(db);
@@ -1229,7 +1408,7 @@ async function simpanHasilImportBatch() {
         batchKelas.set(doc(db, 'kelas', namaKelas), {
           nama: namaKelas,
           waliKelas: '',
-          tahunAjaran: '2026/2027',
+          tahunAjaran: taAktif,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp()
         });
@@ -1247,6 +1426,8 @@ async function simpanHasilImportBatch() {
           nama: row.nama,
           kelas: row.kelas,
           jk: row.jk,
+          status: 'aktif',
+          lulusTahun: '',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp()
         });
@@ -1303,14 +1484,24 @@ export function renderHalamanSiswa() {
 
   const kataCari = (document.getElementById('siswa-cari')?.value || '').trim().toLowerCase();
   const filterKelas = document.getElementById('siswa-filter-kelas')?.value || '';
+  const adaSiswaLulus = daftarSiswa.some((s) => s.status === 'lulus');
+  const wrapStatus = document.getElementById('wrap-siswa-filter-status');
+  const statusSelect = document.getElementById('siswa-filter-status');
+  if (wrapStatus) {
+    wrapStatus.hidden = !(adminMode && adaSiswaLulus);
+  }
+  const filterStatus =
+    adminMode && adaSiswaLulus ? statusSelect?.value || 'aktif' : 'aktif';
 
   const filtered = daftarSiswa.filter((s) => {
+    const statusSiswa = s.status === 'lulus' ? 'lulus' : 'aktif';
+    const cocokStatus = filterStatus === 'semua' || statusSiswa === filterStatus;
     const cocokKelas = !filterKelas || s.kelas === filterKelas;
     const cocokCari =
       !kataCari ||
       String(s.nama || '').toLowerCase().includes(kataCari) ||
       String(s.nis || '').toLowerCase().includes(kataCari);
-    return cocokKelas && cocokCari;
+    return cocokStatus && cocokKelas && cocokCari;
   });
 
   if (daftarSiswa.length === 0) {
@@ -1355,11 +1546,18 @@ export function renderHalamanSiswa() {
     container.innerHTML = `
       <div class="empty-state">
         <h2 class="empty-title">Siswa Tidak Ditemukan</h2>
-        <p class="empty-desc">Tidak ada siswa yang cocok dengan pencarian atau kelas yang dipilih.</p>
+        <p class="empty-desc">Tidak ada siswa yang cocok dengan pencarian, kelas, atau status yang dipilih.</p>
       </div>
     `;
     return;
   }
+
+  const renderBadgeLulus = (s) =>
+    s.status === 'lulus'
+      ? ` <span class="status-badge status-badge--muted">Lulus${
+          s.lulusTahun ? ` (${escapeHtml(s.lulusTahun)})` : ''
+        }</span>`
+      : '';
 
   const cardsHtml = filtered
     .map(
@@ -1367,7 +1565,7 @@ export function renderHalamanSiswa() {
       <article class="student-card" data-siswa-id="${escapeHtml(s.id)}">
         <div class="student-card-top">
           <div>
-            <h3 class="student-name">${escapeHtml(s.nama)}</h3>
+            <h3 class="student-name">${escapeHtml(s.nama)}${renderBadgeLulus(s)}</h3>
             <p class="student-meta num">
               NIS ${escapeHtml(s.nis)} · Kelas ${escapeHtml(s.kelas)} · ${
         s.jk === 'P' ? 'Perempuan (P)' : 'Laki-laki (L)'
@@ -1398,7 +1596,7 @@ export function renderHalamanSiswa() {
       <tr>
         <td class="td-center">${idx + 1}</td>
         <td class="num">${escapeHtml(s.nis)}</td>
-        <td><strong>${escapeHtml(s.nama)}</strong></td>
+        <td><strong>${escapeHtml(s.nama)}</strong>${renderBadgeLulus(s)}</td>
         <td>Kelas ${escapeHtml(s.kelas)}</td>
         <td class="td-center">${escapeHtml(s.jk)}</td>
         ${
@@ -1498,10 +1696,10 @@ function bukaFormKelas(kelasEdit = null) {
         type="text"
         id="modal-kelas-ta"
         class="form-input"
-        placeholder="Contoh: 2026/2027"
+        placeholder="Contoh: 2026-2027"
         maxlength="20"
         required
-        value="${escapeHtml(kelasEdit?.tahunAjaran || '2026/2027')}"
+        value="${escapeHtml(kelasEdit?.tahunAjaran || getPeriodeAktif().tahunAjaran)}"
       />
     </div>
     <div class="modal-footer">
@@ -2471,11 +2669,12 @@ function bukaFormAkun(akunEdit = null) {
 
       if (kelasBaru.length > 0 || mapelBaru.length > 0) {
         const batchMaster = writeBatch(db);
+        const taAktif = getPeriodeAktif().tahunAjaran;
         kelasBaru.forEach((k) => {
           batchMaster.set(doc(db, 'kelas', k), {
             nama: k,
             waliKelas: '',
-            tahunAjaran: '2026/2027',
+            tahunAjaran: taAktif,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp()
           });
@@ -2808,11 +3007,12 @@ function bukaFormEditUndangan(inv) {
 
       if (kelasBaru.length > 0 || mapelBaru.length > 0) {
         const batchMaster = writeBatch(db);
+        const taAktif = getPeriodeAktif().tahunAjaran;
         kelasBaru.forEach((k) => {
           batchMaster.set(doc(db, 'kelas', k), {
             nama: k,
             waliKelas: '',
-            tahunAjaran: '2026/2027',
+            tahunAjaran: taAktif,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp()
           });
@@ -3096,13 +3296,14 @@ async function simpanHasilImportGuruBatch() {
 
     // 1. Buat kelas & mapel baru terlebih dahulu jika ada
     const masterOps = [];
+    const taAktif = getPeriodeAktif().tahunAjaran;
     kelasBaruList.forEach((namaKelas) => {
       masterOps.push({
         ref: doc(db, 'kelas', namaKelas),
         data: {
           nama: namaKelas,
           waliKelas: '',
-          tahunAjaran: '2026/2027',
+          tahunAjaran: taAktif,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp()
         }
@@ -3494,12 +3695,12 @@ function renderProgresBackup(langkahList, selesaiCount, teksStatus, hasilAkhir =
   `;
 }
 
-async function cadangkanSemuaDataExcel() {
+export async function cadangkanSemuaDataExcel() {
   if (!isAdmin()) {
     tampilkanError('Hanya Admin sekolah yang dapat mencadangkan semua data.');
-    return;
+    return false;
   }
-  if (sedangBackupExcel) return;
+  if (sedangBackupExcel) return false;
   sedangBackupExcel = true;
 
   const btn = document.getElementById('btn-cadangkan-excel');
@@ -3520,6 +3721,8 @@ async function cadangkanSemuaDataExcel() {
     { key: 'nilai', label: 'Nilai Siswa', state: 'wait', statusText: 'Menunggu' },
     { key: 'users', label: 'Akun Pengguna', state: 'wait', statusText: 'Menunggu' },
     { key: 'undanganGuru', label: 'Undangan Guru', state: 'wait', statusText: 'Menunggu' },
+    { key: 'arsipKelas', label: 'Arsip Kelas', state: 'wait', statusText: 'Menunggu' },
+    { key: 'riwayatPeriode', label: 'Riwayat Periode', state: 'wait', statusText: 'Menunggu' },
     { key: 'pengaturan', label: 'Pengaturan Sekolah', state: 'wait', statusText: 'Menunggu' }
   ];
 
@@ -3534,8 +3737,11 @@ async function cadangkanSemuaDataExcel() {
   let nilaiList = [];
   let usersList = [];
   let undanganGuruList = [];
+  let arsipKelasList = [];
+  let riwayatPeriodeList = [];
   let bobot = { tugas: 60, asas: 40 };
   let kkm = 75;
+  let infoPeriode = { ...getPeriodeAktif() };
 
   tampilkanInfo('Proses ini bisa memakan waktu beberapa menit, jangan tutup halaman.');
   renderProgresBackup(langkahList, selesaiCount, 'Memulai cadangan semua data...');
@@ -3575,7 +3781,10 @@ async function cadangkanSemuaDataExcel() {
           nis: d.id,
           nama: data.nama || '',
           kelas: data.kelas || '',
-          jk: data.jk || data.jenisKelamin || 'L'
+          jk: data.jk || data.jenisKelamin || 'L',
+          status: data.status === 'lulus' ? 'lulus' : 'aktif',
+          lulusTahun: typeof data.lulusTahun === 'string' ? data.lulusTahun : '',
+          createdAt: data.createdAt || null
         });
       });
       siswaList.sort((a, b) => String(a.kelas).localeCompare(String(b.kelas), 'id'));
@@ -3632,9 +3841,22 @@ async function cadangkanSemuaDataExcel() {
     });
 
     await bacaKoleksi(8, async () => {
-      const [bobotSnap, kkmSnap] = await Promise.all([
+      const snap = await getDocs(collection(db, 'arsipKelas'));
+      snap.forEach((d) => arsipKelasList.push({ id: d.id, ...d.data() }));
+      return `${arsipKelasList.length} data`;
+    });
+
+    await bacaKoleksi(9, async () => {
+      const snap = await getDocs(collection(db, 'riwayatPeriode'));
+      snap.forEach((d) => riwayatPeriodeList.push({ id: d.id, ...d.data() }));
+      return `${riwayatPeriodeList.length} data`;
+    });
+
+    await bacaKoleksi(10, async () => {
+      const [bobotSnap, kkmSnap, periodeSnap] = await Promise.all([
         getDoc(doc(db, 'pengaturan', 'bobotNilai')),
-        getDoc(doc(db, 'pengaturan', 'kkm'))
+        getDoc(doc(db, 'pengaturan', 'kkm')),
+        getDoc(doc(db, 'pengaturan', 'periodeAktif'))
       ]);
       if (bobotSnap.exists()) {
         const d = bobotSnap.data() || {};
@@ -3653,6 +3875,20 @@ async function cadangkanSemuaDataExcel() {
         }
       }
       if (kkmSnap.exists()) kkm = kkmSnap.data().kkm ?? 75;
+      if (periodeSnap.exists()) {
+        const p = periodeSnap.data() || {};
+        infoPeriode = {
+          tahunAjaran: p.tahunAjaran || infoPeriode.tahunAjaran,
+          semester: p.semester || infoPeriode.semester,
+          tahunAwal: p.tahunAwal || infoPeriode.tahunAwal,
+          sudahDiatur: true
+        };
+      } else {
+        infoPeriode = {
+          ...infoPeriode,
+          sudahDiatur: false
+        };
+      }
       return 'Berhasil';
     });
 
@@ -3665,7 +3901,7 @@ async function cadangkanSemuaDataExcel() {
         message: pesanGagalSemua
       });
       tampilkanError(pesanGagalSemua);
-      return;
+      return false;
     }
 
     const fileName = exportBackupSemuaDataExcel({
@@ -3677,8 +3913,11 @@ async function cadangkanSemuaDataExcel() {
       nilaiList,
       usersList,
       undanganGuruList,
+      arsipKelasList,
+      riwayatPeriodeList,
       bobot,
       kkm,
+      periodeAktif: infoPeriode,
       tanggalHariIniStr: tanggalHariIni()
     });
 
@@ -3691,13 +3930,16 @@ async function cadangkanSemuaDataExcel() {
         message: pesanParsial
       });
       tampilkanError(pesanParsial);
+      return false;
     } else {
+      backupPromosiSudahDiunduh = true;
       const pesanSukses = `Semua data sekolah berhasil dicadangkan ke file "${fileName}".`;
       renderProgresBackup(langkahList, selesaiCount, 'Cadangan selesai.', {
         warning: false,
         message: pesanSukses
       });
       tampilkanSukses(pesanSukses);
+      return true;
     }
   } catch (error) {
     const pesan = pesanRamahError(error);
@@ -3709,6 +3951,7 @@ async function cadangkanSemuaDataExcel() {
           : pesan
     });
     tampilkanError(pesan);
+    return false;
   } finally {
     sedangBackupExcel = false;
     if (btn) {
@@ -3730,6 +3973,7 @@ export function initHalamanSiswa() {
   document.getElementById('btn-cadangkan-excel')?.addEventListener('click', cadangkanSemuaDataExcel);
   document.getElementById('siswa-cari')?.addEventListener('input', renderHalamanSiswa);
   document.getElementById('siswa-filter-kelas')?.addEventListener('change', renderHalamanSiswa);
+  document.getElementById('siswa-filter-status')?.addEventListener('change', renderHalamanSiswa);
 
   document.getElementById('btn-template-excel')?.addEventListener('click', () => {
     try {
@@ -3857,8 +4101,18 @@ export function resetStateAplikasi() {
   previewImportState = null;
   previewImportGuruState = null;
   sedangBackupExcel = false;
+  backupPromosiSudahDiunduh = false;
   rekapPerluRefresh.absen = true;
   rekapPerluRefresh.nilai = true;
+
+  const taDefault = getDefaultTahunAjaran();
+  periodeAktif = {
+    tahunAjaran: taDefault,
+    semester: getDefaultSemester(),
+    tahunAwal: taDefault,
+    sudahDiatur: false
+  };
+  periodeSudahDimuat = false;
 
   tutupModal();
 
@@ -3881,8 +4135,16 @@ export function resetStateAplikasi() {
   if (siswaCari) siswaCari.value = '';
   const siswaFilter = document.getElementById('siswa-filter-kelas');
   if (siswaFilter) siswaFilter.value = '';
+  const siswaStatusFilter = document.getElementById('siswa-filter-status');
+  if (siswaStatusFilter) siswaStatusFilter.value = 'aktif';
+  const wrapStatusFilter = document.getElementById('wrap-siswa-filter-status');
+  if (wrapStatusFilter) wrapStatusFilter.hidden = true;
+  const btnHeaderPeriode = document.getElementById('btn-header-periode');
+  if (btnHeaderPeriode) btnHeaderPeriode.hidden = true;
+  const btnExportSemuaKelas = document.getElementById('btn-export-rekap-semua-kelas');
+  if (btnExportSemuaKelas) btnExportSemuaKelas.hidden = true;
 
-  ['siswa-container', 'akademik-container', 'akun-container'].forEach((id) => {
+  ['siswa-container', 'akademik-container', 'akun-container', 'periode-container'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.innerHTML = '';
   });
@@ -3892,5 +4154,6 @@ export function resetStateAplikasi() {
   const dataErrText = document.getElementById('data-load-error-text');
   if (dataErrText) dataErrText.textContent = '';
 
+  perbaruiTampilanPeriodeHeader();
   sinkronkanDropdownKelas();
 }

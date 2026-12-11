@@ -200,6 +200,7 @@
           <div class="sidebar-brand-text">
             <span class="sidebar-school">LMS SMP MUHAMMADIYAH AL FURQAN</span>
             <span class="sidebar-sub">LMS Al Furqan</span>
+            <span class="sidebar-periode-tag" id="sidebar-periode-label">Periode Aktif: -</span>
           </div>
         </div>
 
@@ -246,6 +247,9 @@
             <button type="button" class="nav-subitem" data-menu="data-akun">
               <span>Akun Guru</span>
             </button>
+            <button type="button" class="nav-subitem" data-menu="data-periode">
+              <span>Periode &amp; Naik Kelas</span>
+            </button>
           </div>
         </nav>
 
@@ -271,11 +275,24 @@
 
       <!-- Bagian Kanan (Header HP + Konten Utama) -->
       <div class="main-wrapper">
+        <!-- Header Periode Aktif untuk PC -->
+        <header class="desktop-period-header no-print">
+          <div class="desktop-period-info">
+            <span class="period-dot" aria-hidden="true"></span>
+            <span class="period-label-caption">Periode Aktif:</span>
+            <strong id="desktop-periode-label">Memuat periode...</strong>
+          </div>
+          <button type="button" id="btn-header-periode" class="btn btn-secondary btn-sm" hidden>
+            Atur Periode / Naik Kelas
+          </button>
+        </header>
+
         <!-- Header Ringkas Khusus HP -->
         <header class="mobile-topbar">
           <div class="mobile-topbar-title">
             <span class="mobile-school-name" id="mobile-role-label">LMS SMP MUHAMMADIYAH AL FURQAN</span>
             <h2 class="mobile-page-name" id="mobile-page-title">LMS SMP MUHAMMADIYAH AL FURQAN</h2>
+            <span class="mobile-periode-tag" id="mobile-periode-label">Periode Aktif: -</span>
           </div>
           <div class="mobile-topbar-actions">
             <button type="button" id="btn-panduan-mobile" data-menu="panduan" class="btn btn-ghost btn-sm">
@@ -390,8 +407,8 @@
                   </select>
                 </div>
                 <div class="form-group">
-                  <label for="nilai-semester" class="form-label">Semester</label>
-                  <select id="nilai-semester" class="form-input">
+                  <label for="nilai-semester" class="form-label">Periode Aktif</label>
+                  <select id="nilai-semester" class="form-input" disabled aria-readonly="true">
                     <option value="Ganjil">Semester Ganjil</option>
                     <option value="Genap">Semester Genap</option>
                   </select>
@@ -399,9 +416,13 @@
               </div>
 
               <div class="bobot-strip" id="nilai-bobot-bar">
-                <span id="nilai-bobot-label">
-                  Bobot Nilai Akhir: Tugas 60% · ASAS 40%
-                </span>
+                <div>
+                  <span id="nilai-periode-info" class="periode-inline-badge">TA - · Semester -</span>
+                  <span class="sep" aria-hidden="true"> · </span>
+                  <span id="nilai-bobot-label">
+                    Bobot Nilai Akhir: Tugas 60% · ASAS 40%
+                  </span>
+                </div>
                 <button type="button" id="btn-atur-bobot-nilai" class="btn btn-secondary btn-sm" hidden>
                   Atur Bobot Nilai
                 </button>
@@ -531,11 +552,10 @@
                     </select>
                   </div>
                   <div class="form-group">
-                    <label for="rekap-nilai-semester" class="form-label">Semester</label>
-                    <select id="rekap-nilai-semester" class="form-input">
-                      <option value="">Semua Semester</option>
-                      <option value="Ganjil">Ganjil</option>
-                      <option value="Genap">Genap</option>
+                    <label for="rekap-nilai-semester" class="form-label">Periode Aktif</label>
+                    <select id="rekap-nilai-semester" class="form-input" disabled aria-readonly="true">
+                      <option value="Ganjil">Semester Ganjil</option>
+                      <option value="Genap">Semester Genap</option>
                     </select>
                   </div>
                 </div>
@@ -568,6 +588,9 @@
                     </div>
                   </div>
                   <div class="button-pair">
+                    <button type="button" id="btn-export-rekap-semua-kelas" class="btn btn-secondary" hidden>
+                      Unduh Rekap Nilai Semua Kelas
+                    </button>
                     <button type="button" id="btn-export-rekap-nilai" class="btn btn-primary">
                       Unduh Excel
                     </button>
@@ -656,7 +679,25 @@
                 <div class="hub-card-body">
                   <h2 class="hub-card-title">Cadangan Data</h2>
                   <p class="hub-card-desc">
-                    Simpan salinan semua data sekolah ke satu file Excel sebagai cadangan.
+                    Cadangkan semua data sekolah ke Excel atau pulihkan data dari file cadangan.
+                  </p>
+                </div>
+              </button>
+
+              <button type="button" class="hub-card" data-menu="data-periode">
+                <div class="hub-card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+                    <line x1="16" y1="2" x2="16" y2="6" />
+                    <line x1="8" y1="2" x2="8" y2="6" />
+                    <line x1="3" y1="10" x2="21" y2="10" />
+                    <path d="M8 14l2 2 4-4" />
+                  </svg>
+                </div>
+                <div class="hub-card-body">
+                  <h2 class="hub-card-title">Periode &amp; Naik Kelas</h2>
+                  <p class="hub-card-desc">
+                    Atur tahun ajaran dan semester aktif, lanjut ke semester Genap, atau jalankan kenaikan kelas dan kelulusan.
                   </p>
                 </div>
               </button>
@@ -699,6 +740,14 @@
                   <label for="siswa-filter-kelas" class="form-label">Saring Kelas</label>
                   <select id="siswa-filter-kelas" class="form-input">
                     <option value="">Semua Kelas</option>
+                  </select>
+                </div>
+                <div class="form-group" id="wrap-siswa-filter-status" hidden>
+                  <label for="siswa-filter-status" class="form-label">Status Siswa</label>
+                  <select id="siswa-filter-status" class="form-input">
+                    <option value="aktif">Siswa Aktif</option>
+                    <option value="lulus">Alumni / Lulus</option>
+                    <option value="semua">Semua Status</option>
                   </select>
                 </div>
                 <div class="form-group form-group--end" id="admin-excel-controls" hidden>
@@ -802,10 +851,10 @@
             </div>
             <div class="page-header">
               <div>
-                <h1 id="judul-cadangan" class="page-title">Cadangan Data</h1>
+                <h1 id="judul-cadangan" class="page-title">Cadangan Data &amp; Restore</h1>
                 <p class="page-desc">
-                  Simpan salinan semua data siswa, kelas, mapel, absen, nilai, dan akun ke satu
-                  file Excel di komputer atau HP Anda.
+                  Simpan salinan semua data sekolah ke satu file Excel, atau pulihkan data dari file
+                  cadangan tanpa menghapus data yang sudah ada.
                 </p>
               </div>
             </div>
@@ -815,8 +864,9 @@
                 <div>
                   <h2 class="section-subtitle">Cadangkan Data Sekolah</h2>
                   <p class="section-hint">
-                    Semua koleksi sekolah akan disusun ke dalam 1 file Excel berisi 9 lembar kerja
-                    untuk arsip sekolah.
+                    Semua koleksi sekolah (siswa, kelas, mapel, absen, nilai, akun, undangan, arsip
+                    kelas, riwayat naik kelas, dan pengaturan periode) akan disusun ke dalam 1 file
+                    Excel berisi 12 lembar kerja.
                   </p>
                 </div>
                 <button type="button" id="btn-cadangkan-excel" class="btn btn-primary">
@@ -825,6 +875,49 @@
               </div>
               <div id="backup-progress-box" class="backup-progress-box" aria-live="polite" hidden></div>
             </div>
+
+            <div id="admin-restore-bar" class="panel backup-panel panel-spaced">
+              <div class="backup-panel-inner">
+                <div>
+                  <h2 class="section-subtitle">Pulihkan Data dari Cadangan (Restore)</h2>
+                  <p class="section-hint">
+                    Unggah file Excel hasil cadangan di atas. Sistem akan memvalidasi seluruh sheet
+                    dan menampilkan pratinjau data baru, berbeda, serta sama sebelum menulis ke
+                    database.
+                  </p>
+                </div>
+                <label for="input-restore-excel" class="btn btn-secondary btn-file">
+                  Pilih File Cadangan (.xlsx)
+                  <input
+                    type="file"
+                    id="input-restore-excel"
+                    accept=".xlsx,.xls"
+                    hidden
+                  />
+                </label>
+              </div>
+              <div id="restore-preview-panel" class="panel-spaced" hidden></div>
+              <div id="restore-progress-box" class="backup-progress-box" aria-live="polite" hidden></div>
+            </div>
+          </section>
+
+          <!-- HALAMAN 4E: PERIODE AKTIF, LANJUT SEMESTER & NAIK KELAS (KHUSUS ADMIN) -->
+          <section id="halaman-periode" class="page-section" aria-labelledby="judul-periode" hidden>
+            <div class="page-back-bar">
+              <button type="button" class="btn btn-ghost btn-sm btn-back-hub" data-menu="data">
+                &larr; Kembali
+              </button>
+            </div>
+            <div class="page-header">
+              <div>
+                <h1 id="judul-periode" class="page-title">Periode Aktif &amp; Naik Kelas</h1>
+                <p class="page-desc">
+                  Kelola tahun ajaran dan semester aktif, lanjut ke semester Genap, atau jalankan tahun ajaran baru dan kenaikan kelas.
+                </p>
+              </div>
+            </div>
+
+            <div id="periode-container" class="data-area"></div>
           </section>
 
           <!-- HALAMAN 5: PANDUAN 5 LANGKAH UNTUK GURU -->
