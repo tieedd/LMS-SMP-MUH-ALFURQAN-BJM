@@ -651,7 +651,7 @@ export function sinkronkanDropdownKelas() {
   });
 }
 
-export async function muatDataKelasDanMapel() {
+export async function muatDataKelasDanMapel({ throwOnError = false } = {}) {
   const { db } = getFirebaseServices();
   const role = getPeranPengguna();
   const kelasDiizinkan = getKelasYangDiizinkan();
@@ -703,6 +703,8 @@ export async function muatDataKelasDanMapel() {
       renderHalamanAkademik();
     }
   } catch (error) {
+    console.error('[data] gagal memuat kelas/mapel:', error?.code || 'unknown', error);
+    if (throwOnError) throw error;
     try {
       handleFirestoreError(error, OperationType.LIST, 'kelas/mapel');
     } catch (wrapped) {
@@ -711,12 +713,12 @@ export async function muatDataKelasDanMapel() {
   }
 }
 
-export async function muatDataSiswa() {
+export async function muatDataSiswa({ throwOnError = false } = {}) {
   const { db } = getFirebaseServices();
   const role = getPeranPengguna();
   const kelasDiizinkan = getKelasYangDiizinkan();
 
-  await muatDataKelasDanMapel();
+  await muatDataKelasDanMapel({ throwOnError });
 
   if (Array.isArray(kelasDiizinkan) && kelasDiizinkan.length === 0) {
     daftarSiswa = [];
@@ -772,6 +774,8 @@ export async function muatDataSiswa() {
     renderHalamanSiswa();
     return daftarSiswa;
   } catch (error) {
+    console.error('[data] gagal memuat siswa:', error?.code || 'unknown', error);
+    if (throwOnError) throw error;
     try {
       handleFirestoreError(error, OperationType.LIST, 'siswa');
     } catch (wrapped) {
@@ -3839,4 +3843,54 @@ export function initHalamanSiswa() {
       tampilkanError(pesanRamahError(error));
     }
   });
+}
+
+export function resetStateAplikasi() {
+  daftarSiswa = [];
+  daftarKelas = [];
+  daftarMapel = [];
+  daftarAkun = [];
+  daftarUndanganGuru = [];
+  akunSudahDimuat = false;
+  profilPengguna = null;
+  menuAktif = 'absen';
+  previewImportState = null;
+  previewImportGuruState = null;
+  sedangBackupExcel = false;
+  rekapPerluRefresh.absen = true;
+  rekapPerluRefresh.nilai = true;
+
+  tutupModal();
+
+  const importPreview = document.getElementById('import-preview-panel');
+  if (importPreview) {
+    importPreview.hidden = true;
+    importPreview.innerHTML = '';
+  }
+  const guruPreview = document.getElementById('guru-import-preview-panel');
+  if (guruPreview) {
+    guruPreview.hidden = true;
+    guruPreview.innerHTML = '';
+  }
+  const backupBox = document.getElementById('backup-progress-box');
+  if (backupBox) {
+    backupBox.hidden = true;
+    backupBox.innerHTML = '';
+  }
+  const siswaCari = document.getElementById('siswa-cari');
+  if (siswaCari) siswaCari.value = '';
+  const siswaFilter = document.getElementById('siswa-filter-kelas');
+  if (siswaFilter) siswaFilter.value = '';
+
+  ['siswa-container', 'akademik-container', 'akun-container'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = '';
+  });
+
+  const dataErrBanner = document.getElementById('data-load-error-banner');
+  if (dataErrBanner) dataErrBanner.hidden = true;
+  const dataErrText = document.getElementById('data-load-error-text');
+  if (dataErrText) dataErrText.textContent = '';
+
+  sinkronkanDropdownKelas();
 }

@@ -18,6 +18,7 @@ import { APP_NAME, APP_SHORT_NAME, SEKOLAH } from './config.js';
 import {
   initNavigasi,
   aturMenuAktif,
+  getMenuAktif,
   terapkanTampilanPeran,
   setProfilPengguna,
   getPeranLabel,
@@ -30,13 +31,56 @@ import {
   konfirmasiAksi,
   bukaModal,
   tutupModal,
-  escapeHtml
+  escapeHtml,
+  resetStateAplikasi as resetUiState
 } from './ui.js';
-import { initHalamanAbsen, muatHalamanAbsen } from './absen.js';
-import { initHalamanNilai, muatHalamanNilai } from './nilai.js';
-import { initHalamanRekap, muatHalamanRekap } from './rekap.js';
+import {
+  initHalamanAbsen,
+  muatHalamanAbsen,
+  resetStateAplikasi as resetAbsenState
+} from './absen.js';
+import {
+  initHalamanNilai,
+  muatHalamanNilai,
+  resetStateAplikasi as resetNilaiState
+} from './nilai.js';
+import {
+  initHalamanRekap,
+  muatHalamanRekap,
+  resetStateAplikasi as resetRekapState
+} from './rekap.js';
+import { resetStateAplikasi as resetExcelState } from './excel.js';
 
 let halamanSudahDiinit = false;
+let authSequenceCounter = 0;
+let lastActiveUid = null;
+let verifyIntervalId = null;
+let verifyListenersAttached = false;
+let promiseCekVerifikasi = null;
+
+function isPermissionDeniedError(error) {
+  const code = String(error?.code || '').toLowerCase();
+  const msg = String(error?.message || '').toLowerCase();
+  return code === 'permission-denied' || msg.includes('missing or insufficient permissions');
+}
+
+function resetSemuaStateAplikasi() {
+  resetUiState();
+  resetAbsenState();
+  resetNilaiState();
+  resetRekapState();
+  resetExcelState();
+  tutupModal();
+
+  const nameEl = document.getElementById('sidebar-teacher-name');
+  const roleEl = document.getElementById('sidebar-teacher-role');
+  const emailEl = document.getElementById('sidebar-teacher-email');
+  const mobileRoleEl = document.getElementById('mobile-role-label');
+  if (nameEl) nameEl.textContent = 'Guru';
+  if (roleEl) roleEl.textContent = 'Peran';
+  if (emailEl) emailEl.textContent = '-';
+  if (mobileRoleEl) mobileRoleEl.textContent = APP_NAME;
+}
 
 function tampilkanLayar(idLayar) {
   const daftarLayar = ['loading-screen', 'config-warning-screen', 'login-screen', 'app-shell'];
@@ -44,6 +88,24 @@ function tampilkanLayar(idLayar) {
     const el = document.getElementById(id);
     if (el) el.hidden = id !== idLayar;
   });
+}
+
+function tampilkanLayarLoading(pesan = 'Sedang menyiapkan aplikasi...') {
+  const elText = document.querySelector('#loading-screen .loading-text');
+  if (elText) elText.textContent = pesan;
+  tampilkanLayar('loading-screen');
+}
+
+function tampilkanLoadingJikaBelumSelesai() {
+  const appShell = document.getElementById('app-shell');
+  const verifyBox = document.getElementById('verify-email-box');
+  const noProfileBox = document.getElementById('no-profile-box');
+  const sudahDiApp = appShell && !appShell.hidden;
+  const kotakLoginKhusus =
+    (verifyBox && !verifyBox.hidden) || (noProfileBox && !noProfileBox.hidden);
+  if (!sudahDiApp && !kotakLoginKhusus) {
+    tampilkanLayarLoading('Sedang masuk...');
+  }
 }
 
 function tampilkanErrorLogin(pesan) {
@@ -56,6 +118,117 @@ function tampilkanErrorLogin(pesan) {
   }
   box.textContent = pesan;
   box.hidden = false;
+}
+
+function tampilkanBannerGagalMuatData(pesan) {
+  const banner = document.getElementById('data-load-error-banner');
+  const textEl = document.getElementById('data-load-error-text');
+  if (!banner) return;
+  if (textEl) {
+    textEl.textContent = `Sebagian data sekolah belum berhasil dimuat: ${pesan}`;
+  }
+  banner.hidden = false;
+}
+
+function sembunyikanBannerGagalMuatData() {
+  const banner = document.getElementById('data-load-error-banner');
+  const textEl = document.getElementById('data-load-error-text');
+  if (banner) banner.hidden = true;
+  if (textEl) textEl.textContent = '';
+}
+
+function onVerifyFocusOrVisible() {
+  if (document.visibilityState === 'hidden') return;
+  periksaVerifikasiEmail({ tampilkanPesanBelum: false });
+}
+
+function mulaiPemantauVerifikasi() {
+  if (verifyIntervalId === null) {
+    verifyIntervalId = window.setInterval(() => {
+      periksaVerifikasiEmail({ tampilkanPesanBelum: false });
+    }, 4000);
+  }
+  if (!verifyListenersAttached) {
+    window.addEventListener('focus', onVerifyFocusOrVisible);
+    document.addEventListener('visibilitychange', onVerifyFocusOrVisible);
+    verifyListenersAttached = true;
+  }
+}
+
+function hentikanPemantauVerifikasi() {
+  if (verifyIntervalId !== null) {
+    window.clearInterval(verifyIntervalId);
+    verifyIntervalId = null;
+  }
+  if (verifyListenersAttached) {
+    window.removeEventListener('focus', onVerifyFocusOrVisible);
+    document.removeEventListener('visibilitychange', onVerifyFocusOrVisible);
+    verifyListenersAttached = false;
+  }
+}
+
+async function periksaVerifikasiEmail({ tampilkanPesanBelum = false } = {}) {
+  const verifyBox = document.getElementById('verify-email-box');
+  if (!verifyBox || verifyBox.hidden) {
+    hentikanPemantauVerifikasi();
+    return false;
+  }
+
+  if (promiseCekVerifikasi) {
+    const sudahTerverifikasi = await promiseCekVerifikasi;
+    if (!sudahTerverifikasi && tampilkanPesanBelum) {
+      tampilkanError(
+        'Email Anda belum diverifikasi. Buka email Anda lalu klik tautan verifikasi.'
+      );
+    }
+    return sudahTerverifikasi;
+  }
+
+  let auth;
+  try {
+    ({ auth } = getFirebaseServices());
+  } catch {
+    return false;
+  }
+
+  const user = auth.currentUser;
+  if (!user) {
+    hentikanPemantauVerifikasi();
+    return false;
+  }
+
+  promiseCekVerifikasi = (async () => {
+    try {
+      await user.reload();
+      await user.getIdToken(true);
+      const currentUser = auth.currentUser;
+      if (currentUser?.emailVerified) {
+        console.info('[login] tahap: email terverifikasi');
+        hentikanPemantauVerifikasi();
+        verifyBox.hidden = true;
+        tampilkanLayarLoading('Sedang masuk...');
+        await masukKeAplikasi(currentUser, { paksaRefreshToken: true });
+        return true;
+      }
+      return false;
+    } catch (error) {
+      console.error('[login] gagal memeriksa status verifikasi:', error?.code || 'unknown', error);
+      if (tampilkanPesanBelum) {
+        tampilkanError(pesanRamahError(error));
+      }
+      return false;
+    } finally {
+      promiseCekVerifikasi = null;
+    }
+  })();
+
+  const terverifikasi = await promiseCekVerifikasi;
+  if (!terverifikasi && tampilkanPesanBelum) {
+    tampilkanError(
+      'Email Anda belum diverifikasi. Buka email Anda lalu klik tautan verifikasi.'
+    );
+  }
+  return terverifikasi;
 }
 
 function bukaModalLupaSandi() {
@@ -110,6 +283,7 @@ function bukaModalLupaSandi() {
         `Link untuk mengatur ulang kata sandi sudah dikirim ke ${email}. Periksa kotak masuk atau folder spam Anda.`
       );
     } catch (error) {
+      console.error('[login] gagal kirim reset sandi:', error?.code || 'unknown', error);
       submitBtn.disabled = false;
       submitBtn.textContent = 'Kirim Link Reset Sandi';
       tampilkanError(pesanRamahError(error));
@@ -205,13 +379,173 @@ async function muatAtauSiapkanProfil(user) {
             return invitedProfile;
           }
         }
-      } catch {
-        // Jika gagal membaca undangan, lanjutkan ke pesan akun belum didaftarkan
+      } catch (err) {
+        if (isPermissionDeniedError(err)) {
+          throw err;
+        }
+        // Jika gagal membaca undangan bukan karena izin, lanjutkan ke pesan akun belum didaftarkan
       }
     }
   }
 
   return null;
+}
+
+async function masukKeAplikasi(user, { paksaRefreshToken = false } = {}) {
+  const urutanSaatIni = ++authSequenceCounter;
+  const masihAktif = () => urutanSaatIni === authSequenceCounter;
+
+  const verifyBox = document.getElementById('verify-email-box');
+  const noProfileBox = document.getElementById('no-profile-box');
+  const noProfileText = document.getElementById('no-profile-text');
+
+  console.info('[login] tahap: mulai masukKeAplikasi', {
+    hasUser: Boolean(user),
+    paksaRefreshToken
+  });
+
+  if (!user) {
+    hentikanPemantauVerifikasi();
+    lastActiveUid = null;
+    resetSemuaStateAplikasi();
+    if (verifyBox) verifyBox.hidden = true;
+    if (noProfileBox) noProfileBox.hidden = true;
+    tampilkanLayar('login-screen');
+    console.info('[login] tahap: pengguna keluar, state direset');
+    return;
+  }
+
+  if (lastActiveUid && lastActiveUid !== user.uid) {
+    resetSemuaStateAplikasi();
+    console.info('[login] tahap: berganti akun, state direset');
+  }
+  lastActiveUid = user.uid;
+
+  if (!user.emailVerified) {
+    setProfilPengguna(null);
+    if (noProfileBox) noProfileBox.hidden = true;
+    if (verifyBox) verifyBox.hidden = false;
+    mulaiPemantauVerifikasi();
+    tampilkanLayar('login-screen');
+    console.info('[login] tahap: email belum diverifikasi');
+    return;
+  }
+
+  hentikanPemantauVerifikasi();
+  if (verifyBox) verifyBox.hidden = true;
+  tampilkanLayarLoading('Sedang masuk...');
+
+  if (paksaRefreshToken) {
+    try {
+      await user.getIdToken(true);
+      if (!masihAktif()) return;
+      console.info('[login] tahap: token diperbarui (paksaRefreshToken)');
+    } catch (tokenErr) {
+      if (!masihAktif()) return;
+      console.error('[login] gagal memperbarui token:', tokenErr?.code || 'unknown', tokenErr);
+    }
+  }
+
+  let profile = null;
+  try {
+    profile = await muatAtauSiapkanProfil(user);
+  } catch (error) {
+    if (!masihAktif()) return;
+    if (isPermissionDeniedError(error)) {
+      console.error(
+        '[login] gagal membaca profil (permission-denied), refresh token lalu coba ulang:',
+        error?.code || 'permission-denied',
+        error
+      );
+      try {
+        await user.getIdToken(true);
+        if (!masihAktif()) return;
+        console.info('[login] tahap: token diperbarui setelah permission-denied');
+        profile = await muatAtauSiapkanProfil(user);
+      } catch (retryError) {
+        if (!masihAktif()) return;
+        console.error(
+          '[login] gagal membaca profil setelah refresh token:',
+          retryError?.code || 'unknown',
+          retryError
+        );
+        tampilkanLayar('login-screen');
+        tampilkanErrorLogin(pesanRamahError(retryError));
+        return;
+      }
+    } else {
+      console.error('[login] gagal membaca profil:', error?.code || 'unknown', error);
+      tampilkanLayar('login-screen');
+      tampilkanErrorLogin(pesanRamahError(error));
+      return;
+    }
+  }
+
+  if (!masihAktif()) return;
+
+  if (!profile) {
+    setProfilPengguna(null);
+    if (noProfileText) {
+      noProfileText.textContent = `Akun ${user.email} belum didaftarkan oleh Admin ${APP_NAME}. Hubungi Admin ${SEKOLAH} untuk mengaktifkan akun Anda (kode akun: ${user.uid}).`;
+    }
+    if (noProfileBox) noProfileBox.hidden = false;
+    tampilkanLayar('login-screen');
+    console.info('[login] tahap: profil belum didaftarkan');
+    return;
+  }
+
+  if (profile.aktif === false) {
+    setProfilPengguna(null);
+    if (noProfileText) {
+      noProfileText.textContent = `Akun ${user.email} sedang dinonaktifkan oleh Admin ${SEKOLAH}. Silakan hubungi Admin ${APP_NAME}.`;
+    }
+    if (noProfileBox) noProfileBox.hidden = false;
+    tampilkanLayar('login-screen');
+    console.info('[login] tahap: akun dinonaktifkan');
+    return;
+  }
+
+  console.info('[login] tahap: profil dimuat', {
+    uid: profile.uid || user.uid,
+    role: profile.role
+  });
+
+  if (noProfileBox) noProfileBox.hidden = true;
+  tampilkanErrorLogin('');
+  setProfilPengguna(profile);
+
+  const peranLabel = getPeranLabel(profile);
+  const nameEl = document.getElementById('sidebar-teacher-name');
+  const roleEl = document.getElementById('sidebar-teacher-role');
+  const emailEl = document.getElementById('sidebar-teacher-email');
+  const mobileRoleEl = document.getElementById('mobile-role-label');
+
+  if (nameEl) nameEl.textContent = profile.nama || user.displayName || 'Guru';
+  if (roleEl) roleEl.textContent = peranLabel;
+  if (emailEl) emailEl.textContent = profile.email || user.email || '';
+  if (mobileRoleEl) mobileRoleEl.textContent = `${peranLabel} · ${APP_SHORT_NAME}`;
+
+  inisialisasiSekali();
+  tampilkanLayar('app-shell');
+
+  const menuAwal = adalahWaliSaja(profile) ? 'rekap' : 'absen';
+  try {
+    terapkanTampilanPeran();
+    await muatDataSiswa({ throwOnError: true });
+    if (!masihAktif()) return;
+    sembunyikanBannerGagalMuatData();
+    console.info('[login] tahap: data dimuat');
+  } catch (dataError) {
+    if (!masihAktif()) return;
+    console.error('[login] gagal memuat data awal:', dataError?.code || 'unknown', dataError);
+    const pesanData = pesanRamahError(dataError);
+    tampilkanError(pesanData);
+    tampilkanBannerGagalMuatData(pesanData);
+  }
+
+  if (!masihAktif()) return;
+  aturMenuAktif(menuAwal);
+  console.info('[login] tahap: menu aktif', menuAwal);
 }
 
 function pasangEventLogin() {
@@ -234,7 +568,11 @@ function pasangEventLogin() {
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
       await signInWithPopup(auth, provider);
+      console.info('[login] tahap: login Google berhasil');
+      tampilkanLoadingJikaBelumSelesai();
     } catch (error) {
+      console.error('[login] gagal login Google:', error?.code || 'unknown', error);
+      tampilkanLayar('login-screen');
       tampilkanErrorLogin(pesanRamahError(error));
     } finally {
       btnGoogle.disabled = false;
@@ -257,7 +595,11 @@ function pasangEventLogin() {
     try {
       const { auth } = getFirebaseServices();
       await signInWithEmailAndPassword(auth, email, password);
+      console.info('[login] tahap: login email berhasil');
+      tampilkanLoadingJikaBelumSelesai();
     } catch (error) {
+      console.error('[login] gagal login email:', error?.code || 'unknown', error);
+      tampilkanLayar('login-screen');
       tampilkanErrorLogin(pesanRamahError(error));
     } finally {
       if (submitBtn) {
@@ -278,27 +620,33 @@ function pasangEventLogin() {
         'Email verifikasi sudah dikirim ulang. Silakan cek kotak masuk atau folder spam.'
       );
     } catch (error) {
+      console.error('[login] gagal kirim email verifikasi:', error?.code || 'unknown', error);
       tampilkanError(pesanRamahError(error));
     }
   });
 
   btnCekVerifikasi?.addEventListener('click', async () => {
-    const { auth } = getFirebaseServices();
-    if (!auth.currentUser) return;
-    await auth.currentUser.reload();
-    if (auth.currentUser.emailVerified) {
-      window.location.reload();
-    } else {
-      tampilkanError(
-        'Email Anda belum diverifikasi. Buka email Anda lalu klik tautan verifikasi.'
-      );
+    const labelAwal = btnCekVerifikasi.textContent || 'Saya Sudah Verifikasi';
+    btnCekVerifikasi.disabled = true;
+    btnCekVerifikasi.textContent = 'Memeriksa...';
+    try {
+      await periksaVerifikasiEmail({ tampilkanPesanBelum: true });
+    } finally {
+      btnCekVerifikasi.disabled = false;
+      btnCekVerifikasi.textContent = labelAwal;
     }
   });
 
   async function keluarLangsung() {
-    const { auth } = getFirebaseServices();
-    await signOut(auth);
-    tampilkanErrorLogin('');
+    hentikanPemantauVerifikasi();
+    try {
+      const { auth } = getFirebaseServices();
+      await signOut(auth);
+      tampilkanErrorLogin('');
+    } catch (error) {
+      console.error('[login] gagal keluar:', error?.code || 'unknown', error);
+      tampilkanError(pesanRamahError(error));
+    }
   }
 
   btnKeluarVerifikasi?.addEventListener('click', keluarLangsung);
@@ -313,9 +661,15 @@ function pasangEventLogin() {
     });
     if (!yakin) return;
 
-    const { auth } = getFirebaseServices();
-    await signOut(auth);
-    tampilkanSukses('Anda sudah keluar dari aplikasi.');
+    hentikanPemantauVerifikasi();
+    try {
+      const { auth } = getFirebaseServices();
+      await signOut(auth);
+      tampilkanSukses('Anda sudah keluar dari aplikasi.');
+    } catch (error) {
+      console.error('[login] gagal keluar:', error?.code || 'unknown', error);
+      tampilkanError(pesanRamahError(error));
+    }
   }
 
   document
@@ -341,6 +695,32 @@ function inisialisasiSekali() {
     else if (menu === 'nilai') muatHalamanNilai();
     else if (menu === 'rekap') muatHalamanRekap();
   });
+
+  document.getElementById('btn-muat-ulang-data')?.addEventListener('click', async () => {
+    const btn = document.getElementById('btn-muat-ulang-data');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Memuat ulang...';
+    }
+    try {
+      terapkanTampilanPeran();
+      await muatDataSiswa({ throwOnError: true });
+      sembunyikanBannerGagalMuatData();
+      console.info('[login] tahap: data berhasil dimuat ulang');
+      aturMenuAktif(getMenuAktif());
+      tampilkanSukses('Data sekolah berhasil dimuat.');
+    } catch (error) {
+      console.error('[login] gagal memuat ulang data:', error?.code || 'unknown', error);
+      const pesan = pesanRamahError(error);
+      tampilkanError(pesan);
+      tampilkanBannerGagalMuatData(pesan);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Muat Ulang Data';
+      }
+    }
+  });
 }
 
 async function mulaiAplikasi() {
@@ -365,80 +745,8 @@ async function mulaiAplikasi() {
 
   pasangEventLogin();
 
-  onAuthStateChanged(services.auth, async (user) => {
-    const verifyBox = document.getElementById('verify-email-box');
-    const noProfileBox = document.getElementById('no-profile-box');
-    const noProfileText = document.getElementById('no-profile-text');
-
-    if (!user) {
-      setProfilPengguna(null);
-      if (verifyBox) verifyBox.hidden = true;
-      if (noProfileBox) noProfileBox.hidden = true;
-      tampilkanLayar('login-screen');
-      return;
-    }
-
-    if (!user.emailVerified) {
-      setProfilPengguna(null);
-      if (noProfileBox) noProfileBox.hidden = true;
-      if (verifyBox) verifyBox.hidden = false;
-      tampilkanLayar('login-screen');
-      return;
-    }
-
-    if (verifyBox) verifyBox.hidden = true;
-
-    let profile = null;
-    try {
-      profile = await muatAtauSiapkanProfil(user);
-    } catch (error) {
-      tampilkanLayar('login-screen');
-      tampilkanErrorLogin(pesanRamahError(error));
-      return;
-    }
-
-    if (!profile) {
-      setProfilPengguna(null);
-      if (noProfileText) {
-        noProfileText.textContent = `Akun ${user.email} belum didaftarkan oleh Admin ${APP_NAME}. Hubungi Admin ${SEKOLAH} untuk mengaktifkan akun Anda (kode akun: ${user.uid}).`;
-      }
-      if (noProfileBox) noProfileBox.hidden = false;
-      tampilkanLayar('login-screen');
-      return;
-    }
-
-    if (profile.aktif === false) {
-      setProfilPengguna(null);
-      if (noProfileText) {
-        noProfileText.textContent = `Akun ${user.email} sedang dinonaktifkan oleh Admin ${SEKOLAH}. Silakan hubungi Admin ${APP_NAME}.`;
-      }
-      if (noProfileBox) noProfileBox.hidden = false;
-      tampilkanLayar('login-screen');
-      return;
-    }
-
-    if (noProfileBox) noProfileBox.hidden = true;
-    tampilkanErrorLogin('');
-    setProfilPengguna(profile);
-
-    const peranLabel = getPeranLabel(profile);
-    const nameEl = document.getElementById('sidebar-teacher-name');
-    const roleEl = document.getElementById('sidebar-teacher-role');
-    const emailEl = document.getElementById('sidebar-teacher-email');
-    const mobileRoleEl = document.getElementById('mobile-role-label');
-
-    if (nameEl) nameEl.textContent = profile.nama || user.displayName || 'Guru';
-    if (roleEl) roleEl.textContent = peranLabel;
-    if (emailEl) emailEl.textContent = profile.email || user.email || '';
-    if (mobileRoleEl) mobileRoleEl.textContent = `${peranLabel} · ${APP_SHORT_NAME}`;
-
-    tampilkanLayar('app-shell');
-    inisialisasiSekali();
-    terapkanTampilanPeran();
-
-    await muatDataSiswa();
-    const menuAwal = adalahWaliSaja(profile) ? 'rekap' : 'absen';
-    aturMenuAktif(menuAwal);
+  onAuthStateChanged(services.auth, (user) => {
+    masukKeAplikasi(user);
   });
 }
 

@@ -9,6 +9,10 @@ import { APP_NAME, APP_SHORT_NAME, SEKOLAH } from './config.js';
 const MAX_EXCEL_SIZE_BYTES = 5 * 1024 * 1024;
 const FORMAT_EXCEL_RE = /\.(xlsx|xls|csv)$/i;
 
+export function resetStateAplikasi() {
+  // Modul excel tidak menyimpan cache persisten antar-akun; disediakan agar pembersihan seragam
+}
+
 function buatErrorRamah(pesan) {
   const err = new Error(pesan);
   err.isFriendly = true;

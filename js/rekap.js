@@ -1294,3 +1294,43 @@ export function initHalamanRekap() {
 
   aturTabRekap(tabRekapAktif);
 }
+
+export function resetStateAplikasi() {
+  cacheRekapAbsenPerFilter.clear();
+  cacheRekapAbsen = [];
+  cacheAbsensiFallback = [];
+  menggunakanFallbackAbsensi = false;
+  jumlahDokumenRekapDibaca = 0;
+  cacheNilai = [];
+  nilaiRekapSudahDimuat = false;
+  tabRekapAktif = 'absen';
+  kkmSudahDimuatDariServer = false;
+
+  aturTabRekap('absen');
+  const warnBanner = document.getElementById('rekap-absen-warn-banner');
+  if (warnBanner) {
+    warnBanner.hidden = true;
+    warnBanner.innerHTML = '';
+  }
+  const kkmBanner = document.getElementById('rekap-nilai-kkm-banner');
+  if (kkmBanner) {
+    kkmBanner.hidden = true;
+    kkmBanner.innerHTML = '';
+  }
+  const absenStats = document.getElementById('rekap-absen-stats');
+  if (absenStats) absenStats.innerHTML = '';
+  const nilaiStats = document.getElementById('rekap-nilai-stats');
+  if (nilaiStats) nilaiStats.innerHTML = '';
+  const absenContainer = document.getElementById('rekap-absen-container');
+  if (absenContainer) absenContainer.innerHTML = '';
+  const nilaiContainer = document.getElementById('rekap-nilai-container');
+  if (nilaiContainer) nilaiContainer.innerHTML = '';
+  const absenKelas = document.getElementById('rekap-absen-kelas');
+  if (absenKelas) absenKelas.value = '';
+  const nilaiKelas = document.getElementById('rekap-nilai-kelas');
+  if (nilaiKelas) nilaiKelas.value = '';
+  const nilaiMapel = document.getElementById('rekap-nilai-mapel');
+  if (nilaiMapel) nilaiMapel.innerHTML = '<option value="">Semua Mata Pelajaran</option>';
+  const btnSimpanKkm = document.getElementById('btn-simpan-kkm');
+  if (btnSimpanKkm) btnSimpanKkm.hidden = true;
+}

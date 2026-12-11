@@ -1189,3 +1189,29 @@ export function initHalamanNilai() {
     }
   });
 }
+
+export function resetStateAplikasi() {
+  bobotNilai = { tugas: 60, asas: 40 };
+  bobotSudahDimuat = false;
+  cacheNilaiPerScope.clear();
+  semuaNilaiCache = [];
+  nilaiDraft = new Map();
+  previewNilaiState = null;
+
+  const panel = document.getElementById('nilai-import-preview-panel');
+  if (panel) {
+    panel.hidden = true;
+    panel.innerHTML = '';
+  }
+  const container = document.getElementById('nilai-container');
+  if (container) container.innerHTML = '';
+  const saveBar = document.getElementById('nilai-save-bar');
+  if (saveBar) saveBar.hidden = true;
+  const excelActions = document.getElementById('nilai-excel-actions');
+  if (excelActions) excelActions.hidden = true;
+  const kelasSelect = document.getElementById('nilai-kelas');
+  if (kelasSelect) kelasSelect.value = '';
+  const mapelSelect = document.getElementById('nilai-mapel');
+  if (mapelSelect) mapelSelect.innerHTML = '<option value="">Pilih Mata Pelajaran</option>';
+  perbaruiTampilanBobot();
+}

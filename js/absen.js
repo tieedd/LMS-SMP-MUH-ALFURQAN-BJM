@@ -611,3 +611,24 @@ export function initHalamanAbsen() {
 
   document.getElementById('btn-simpan-absen')?.addEventListener('click', simpanAbsen);
 }
+
+export function resetStateAplikasi() {
+  absenDraft = new Map();
+  absenRecordsAwal = {};
+  absensiSudahAda = false;
+
+  const tanggalInput = document.getElementById('absen-tanggal');
+  if (tanggalInput) tanggalInput.value = tanggalHariIni();
+  const kelasSelect = document.getElementById('absen-kelas');
+  if (kelasSelect) kelasSelect.value = '';
+  const banner = document.getElementById('absen-existing-banner');
+  if (banner) {
+    banner.hidden = true;
+    banner.textContent = '';
+  }
+  const saveBar = document.getElementById('absen-save-bar');
+  if (saveBar) saveBar.hidden = true;
+  const container = document.getElementById('absen-container');
+  if (container) container.innerHTML = '';
+  perbaruiRingkasan();
+}
