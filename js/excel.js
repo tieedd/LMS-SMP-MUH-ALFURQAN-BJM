@@ -382,6 +382,89 @@ function formatSelNilaiExcel(val) {
   return Number.isNaN(num) ? null : num;
 }
 
+export function exportRekapNilaiPerKelasExcel({
+  kelasRaw = '',
+  kelasLabel = '',
+  mapelRaw = '',
+  mapelLabel = '',
+  tahunAjaran = '',
+  semester = '',
+  kkm = 75,
+  mapelList = [],
+  classSheets = [],
+  tanggalCetakLabel = ''
+}) {
+  const XLSX = pastikanSheetJS();
+  const tglCetak = tanggalCetakLabel || formatTanggalCetakDefault();
+  const wb = XLSX.utils.book_new();
+  const usedSheetNames = new Set();
+
+  classSheets.forEach(({ kelas, waliKelas = '', siswaList = [], nilaiMap = new Map() }) => {
+    const headerRow = ['No', 'NIS', 'Nama Siswa', ...mapelList];
+    const totalCols = Math.max(headerRow.length, 3);
+    const lastCol = totalCols - 1;
+    const judulKelas = /^kelas\s+/i.test(String(kelas || '')) ? String(kelas) : `Kelas ${kelas}`;
+
+    const sheetData = [
+      [APP_NAME],
+      [`REKAP NILAI SISWA — ${judulKelas.toUpperCase()}`],
+      [`Wali Kelas: ${String(waliKelas || '').trim() || '-'}`],
+      [`TA ${tahunAjaran || '-'} · Semester ${semester || '-'} | KKM: ${kkm} | Tanggal Cetak: ${tglCetak}`],
+      [],
+      headerRow
+    ];
+
+    siswaList.forEach((s, idx) => {
+      const row = [idx + 1, s.nis || '', s.nama || ''];
+      mapelList.forEach((mapel) => {
+        const val = nilaiMap.get(`${s.nis}\u0000${mapel}`);
+        row.push(formatSelNilaiExcel(val));
+      });
+      sheetData.push(row);
+    });
+
+    const ws = XLSX.utils.aoa_to_sheet(sheetData);
+    ws['!merges'] = [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: lastCol } },
+      { s: { r: 1, c: 0 }, e: { r: 1, c: lastCol } },
+      { s: { r: 2, c: 0 }, e: { r: 2, c: lastCol } },
+      { s: { r: 3, c: 0 }, e: { r: 3, c: lastCol } }
+    ];
+
+    const maxNisLen = siswaList.reduce(
+      (max, s) => Math.max(max, String(s.nis || '').length),
+      3
+    );
+    const maxNamaLen = siswaList.reduce(
+      (max, s) => Math.max(max, String(s.nama || '').length),
+      10
+    );
+
+    const cols = [
+      { wch: 6 },
+      { wch: Math.min(24, Math.max(12, maxNisLen + 3)) },
+      { wch: Math.min(42, Math.max(24, maxNamaLen + 3)) }
+    ];
+    mapelList.forEach((mapel) => {
+      cols.push({ wch: Math.min(28, Math.max(12, String(mapel || '').length + 3)) });
+    });
+    ws['!cols'] = cols;
+
+    const sheetName = buatNamaSheetExcelAman(judulKelas, usedSheetNames);
+    XLSX.utils.book_append_sheet(wb, ws, sheetName);
+  });
+
+  const kelasPart = formatKelasNamaFile(kelasRaw, kelasLabel);
+  const mapelPart = bersihkanNamaFile(
+    mapelRaw || (/semua/i.test(mapelLabel || '') ? 'SemuaMapel' : mapelLabel) || 'SemuaMapel'
+  );
+  const taPart = tahunAjaran ? `_${bersihkanNamaFile(tahunAjaran)}` : '';
+  const smtPart = formatSemesterNamaFile(semester, semester);
+  const fileName = `Rekap-Nilai_${kelasPart}_${mapelPart}${taPart}_${smtPart}.xlsx`;
+  tulisWorkbookAman(XLSX, wb, fileName);
+  return fileName;
+}
+
 export function exportRekapNilaiSemuaKelasExcel({
   tahunAjaran = '',
   semester = '',

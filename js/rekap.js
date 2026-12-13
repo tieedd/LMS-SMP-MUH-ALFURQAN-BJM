@@ -42,7 +42,7 @@ import {
 } from './ui.js';
 import {
   exportRekapAbsenExcel,
-  exportRekapNilaiExcel,
+  exportRekapNilaiPerKelasExcel,
   exportRekapNilaiSemuaKelasExcel
 } from './excel.js';
 
@@ -733,6 +733,42 @@ function rataRata(arr) {
   return Math.round((sum / nums.length) * 10) / 10;
 }
 
+async function ambilPetaWaliKelas() {
+  const peta = new Map();
+  try {
+    if (isAdmin()) {
+      const { db } = getFirebaseServices();
+      const snap = await getDocs(collection(db, 'users'));
+      snap.forEach((d) => {
+        const data = d.data() || {};
+        if (data.aktif === false) return;
+        if (data.role !== 'wali_kelas' && data.role !== 'guru') return;
+        const wk = String(data.waliKelas || '').trim();
+        const nama = String(data.nama || '').trim();
+        if (wk && nama && !peta.has(wk)) {
+          peta.set(wk, nama);
+        }
+      });
+    } else {
+      const profil = getProfilPengguna();
+      const wk = getKelasPerwalian(profil);
+      const nama = String(profil?.nama || '').trim();
+      if (
+        profil &&
+        profil.aktif !== false &&
+        (profil.role === 'wali_kelas' || profil.role === 'guru') &&
+        wk &&
+        nama
+      ) {
+        peta.set(wk, nama);
+      }
+    }
+  } catch {
+    return new Map();
+  }
+  return peta;
+}
+
 async function muatDataRekapNilai(paksaMuatUlang = false) {
   const perluRefresh = ambilDanResetRefreshRekap('nilai');
   if (!paksaMuatUlang && !perluRefresh && nilaiRekapSudahDimuat) {
@@ -1267,33 +1303,136 @@ export function initHalamanRekap() {
     window.print();
   });
 
-  // Unduh Excel Rekap Nilai
-  document.getElementById('btn-export-rekap-nilai')?.addEventListener('click', () => {
+  // Unduh Excel Rekap Nilai (1 sheet per kelas, kolom mapel berisi nilai akhir)
+  document.getElementById('btn-export-rekap-nilai')?.addEventListener('click', async () => {
+    const btn = document.getElementById('btn-export-rekap-nilai');
+    const labelAwal = btn ? btn.textContent : 'Unduh Excel';
+
     try {
-      const { rows, kkm, stats } = hitungRekapNilai();
+      const { rows, kkm } = hitungRekapNilai();
       if (!rows.length) {
         tampilkanError('Belum ada data siswa untuk diunduh ke Excel.');
         return;
       }
+
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Menyusun Excel...';
+      }
+
       const kelas = document.getElementById('rekap-nilai-kelas')?.value || '';
       const mapel = document.getElementById('rekap-nilai-mapel')?.value || '';
-      const { tahunAjaran, semester } = getPeriodeAktif();
-      const fileName = exportRekapNilaiExcel({
-        rows,
+      const { tahunAjaran, semester, tahunAwal } = getPeriodeAktif();
+
+      let mapelList = [];
+      if (mapel) {
+        mapelList = [mapel];
+      } else {
+        const mapelSet = new Set();
+        getDaftarMapelMaster().forEach((m) => {
+          const nama = String(m?.nama || '').trim();
+          if (nama) mapelSet.add(nama);
+        });
+        cacheNilai.forEach((n) => {
+          const effTahun = n.tahunAjaran || tahunAwal;
+          const namaMapel = String(n.mapel || '').trim();
+          if (effTahun === tahunAjaran && n.semester === semester && namaMapel) {
+            mapelSet.add(namaMapel);
+          }
+        });
+
+        const mapelDiizinkan = getMapelYangDiizinkan();
+        if (mapelDiizinkan !== null) {
+          const allowedSet = new Set(mapelDiizinkan.filter(Boolean));
+          mapelList = Array.from(mapelSet).filter((m) => allowedSet.has(m));
+        } else {
+          mapelList = Array.from(mapelSet);
+        }
+        mapelList.sort((a, b) => a.localeCompare(b, 'id'));
+      }
+
+      const semuaSiswaAktif = getDaftarSiswaAktif();
+      const siswaTerfilter = kelas
+        ? semuaSiswaAktif.filter((s) => s.kelas === kelas)
+        : semuaSiswaAktif;
+
+      const siswaPerKelas = new Map();
+      siswaTerfilter.forEach((s) => {
+        if (!s.kelas) return;
+        if (!siswaPerKelas.has(s.kelas)) siswaPerKelas.set(s.kelas, []);
+        siswaPerKelas.get(s.kelas).push({ nis: s.nis, nama: s.nama });
+      });
+
+      const kelasUrut = Array.from(siswaPerKelas.keys()).sort((a, b) =>
+        String(a).localeCompare(String(b), 'id', { numeric: true })
+      );
+
+      if (!kelasUrut.length) {
+        tampilkanError('Belum ada data siswa untuk diunduh ke Excel.');
+        return;
+      }
+
+      const petaWaliKelas = await ambilPetaWaliKelas();
+      const mapelListSet = new Set(mapelList);
+
+      const classSheets = kelasUrut.map((namaKelas) => {
+        const siswaList = [...(siswaPerKelas.get(namaKelas) || [])].sort((a, b) =>
+          String(a.nama || '').localeCompare(String(b.nama || ''), 'id')
+        );
+
+        const bucketNilai = new Map();
+        cacheNilai.forEach((n) => {
+          const effTahun = n.tahunAjaran || tahunAwal;
+          if (
+            n.kelas === namaKelas &&
+            effTahun === tahunAjaran &&
+            n.semester === semester &&
+            n.nis &&
+            n.mapel &&
+            mapelListSet.has(n.mapel)
+          ) {
+            const key = `${n.nis}\u0000${n.mapel}`;
+            if (!bucketNilai.has(key)) bucketNilai.set(key, []);
+            bucketNilai.get(key).push(n.akhir);
+          }
+        });
+
+        const nilaiMap = new Map();
+        bucketNilai.forEach((arr, key) => {
+          const avg = rataRata(arr);
+          if (avg !== null) {
+            nilaiMap.set(key, avg);
+          }
+        });
+
+        return {
+          kelas: namaKelas,
+          waliKelas: petaWaliKelas.get(namaKelas) || '',
+          siswaList,
+          nilaiMap
+        };
+      });
+
+      const fileName = exportRekapNilaiPerKelasExcel({
         kelasRaw: kelas,
         kelasLabel: kelas ? `Kelas ${kelas}` : 'Semua Kelas',
         mapelRaw: mapel,
         mapelLabel: mapel || 'Semua Mata Pelajaran',
         tahunAjaran,
-        semesterRaw: semester,
-        semesterLabel: `TA ${tahunAjaran} · Semester ${semester}`,
-        tanggalCetakLabel: formatTanggalIndonesia(tanggalHariIni()),
+        semester,
         kkm,
-        stats
+        mapelList,
+        classSheets,
+        tanggalCetakLabel: formatTanggalIndonesia(tanggalHariIni())
       });
       tampilkanSukses(`File Excel "${fileName}" berhasil diunduh.`);
     } catch (err) {
       tampilkanError(pesanRamahError(err));
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = labelAwal;
+      }
     }
   });
 
