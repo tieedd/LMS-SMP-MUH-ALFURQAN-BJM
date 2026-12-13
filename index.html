@@ -32,8 +32,39 @@
       rel="stylesheet"
     />
 
-    <!-- CSS utama (tanpa build tool) -->
-    <link rel="stylesheet" href="css/style.css" />
+    <!-- CSS utama (tanpa build tool) & Import Map versi modul lokal -->
+    <!-- Naikkan VERSI setiap kali deploy perubahan JS/CSS -->
+    <script>
+      (function () {
+        var VERSI = '20261213-1';
+        window.__APP_VERSION__ = VERSI;
+
+        var im = document.createElement('script');
+        im.type = 'importmap';
+        im.textContent = JSON.stringify({
+          imports: {
+            './js/absen.js': './js/absen.js?v=' + VERSI,
+            './js/auth.js': './js/auth.js?v=' + VERSI,
+            './js/config.js': './js/config.js?v=' + VERSI,
+            './js/excel.js': './js/excel.js?v=' + VERSI,
+            './js/firebase.js': './js/firebase.js?v=' + VERSI,
+            './js/nilai.js': './js/nilai.js?v=' + VERSI,
+            './js/periode.js': './js/periode.js?v=' + VERSI,
+            './js/rekap.js': './js/rekap.js?v=' + VERSI,
+            './js/restore.js': './js/restore.js?v=' + VERSI,
+            './js/ui.js': './js/ui.js?v=' + VERSI
+          }
+        });
+        document.head.appendChild(im);
+
+        var css = document.createElement('link');
+        css.rel = 'stylesheet';
+        css.href = 'css/style.css?v=' + VERSI;
+        css.setAttribute('blocking', 'render');
+        document.head.appendChild(css);
+      })();
+    </script>
+    <noscript><link rel="stylesheet" href="css/style.css" /></noscript>
 
     <!-- SheetJS (XLSX) lokal untuk ekspor dan impor Excel -->
     <script src="vendor/xlsx.full.min.js"></script>
@@ -1133,6 +1164,13 @@
     </div>
 
     <!-- Skrip Aplikasi (ES Modules tanpa build tool) -->
-    <script type="module" src="js/auth.js"></script>
+    <script>
+      (function () {
+        var s = document.createElement('script');
+        s.type = 'module';
+        s.src = 'js/auth.js?v=' + encodeURIComponent(window.__APP_VERSION__ || '20261213-1');
+        document.body.appendChild(s);
+      })();
+    </script>
   </body>
 </html>

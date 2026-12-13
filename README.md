@@ -12,12 +12,13 @@ Fitur utama:
 - **Login Aman & Mudah**: Jalur utama menggunakan **Masuk dengan Akun Google**, disertai opsi **Email & Kata Sandi** (dengan pemeriksaan verifikasi email dan fitur **Lupa kata sandi?**).
 - **Peran Pengguna (`users/{uid}`)**:
   - **Admin (`admin`)**: Mengelola semua data siswa, kelas, mata pelajaran, impor/ekspor Excel, pengaturan bobot nilai & KKM, cadangan semua data ke Excel, serta mengelola akun guru/wali kelas.
-  - **Guru (`guru`)**: Mencatat absen kelas yang diajar dan menginput atau mengimpor nilai mata pelajaran yang diampu. Jika Admin mengisi kolom **Kelas Perwalian (`waliKelas`)** pada akun Guru, guru tersebut menjadi **Guru · Wali Kelas** yang tetap bisa mengisi Absen & Nilai untuk kelas/mapel yang diajar **sekaligus** memantau Rekap Absen, Rekap Nilai semua mata pelajaran, dan Data Siswa di kelas perwaliannya.
+  - **Guru (`guru`)**: Mencatat absen kelas yang diajar dan menginput atau mengimpor nilai mata pelajaran yang diampu. Jika Admin memilihkan **Kelas Perwalian** pada akun Guru, guru tersebut menjadi **Guru · Wali Kelas** yang tetap bisa mengisi Absen & Nilai untuk kelas/mapel yang diajar **sekaligus** memantau Rekap Absen, Rekap Nilai semua mata pelajaran, dan Data Siswa di kelas perwaliannya.
   - **Wali Kelas (`wali_kelas`)**: Akun khusus wali kelas (hanya melihat Rekap Absen, Rekap Nilai semua mapel, dan Data Siswa untuk kelas perwaliannya tanpa menu input Absen/Nilai).
+- **Penentuan Wali Kelas Dua Arah (Sinkron Otomatis)**: Wali kelas dapat ditetapkan maupun dilepas lewat pilihan **radio button** di **Data Sekolah > Kelas & Mapel** (form Tambah/Ubah Kelas) maupun di **Data Sekolah > Akun Guru** (kolom Kelas Perwalian). Keduanya langsung tersinkron secara atomik (`users/{uid}.waliKelas` dan `kelas/{id}.waliKelas`): satu kelas maksimal satu wali kelas, satu akun maksimal satu kelas perwalian, akun berrole **Wali Kelas (`wali_kelas`)** wajib memiliki kelas perwalian, dan kelas yang masih memiliki wali kelas tidak dapat dihapus sebelum wali kelasnya dilepas.
 - **4 Menu Utama + Panduan Guru**: Hanya **Absen**, **Nilai**, **Rekap**, dan **Data** (**Data Sekolah** untuk Admin, atau **Data Siswa** untuk Guru/Wali Kelas), ditambah halaman **Panduan Guru** 5 langkah bergambar.
 - **Satu Mapel Multi-Guru**: Pada menu **Data Sekolah > Kelas & Mapel**, satu mata pelajaran dapat diampu oleh beberapa guru sekaligus dengan daftar centang yang dapat dicari (sinkron otomatis ke `users/{uid}.mapelDiampu`).
 - **Responsif HP & PC**: Menu bawah dan tampilan kartu di layar HP; menu samping dan tampilan tabel di layar PC.
-- **Impor & Ekspor Excel (SheetJS)**: Unduh template siswa, guru, dan nilai; pratinjau unggahan Excel dengan penanda merah untuk baris bermasalah (batas ukuran file 5 MB, format `.xlsx`, `.xls`, `.csv`), pembuatan kelas & mapel baru secara otomatis saat impor, serta ekspor rekap Excel rapi dan siap cetak.
+- **Impor & Ekspor Excel (SheetJS)**: Unduh template siswa, guru, dan nilai; pratinjau unggahan Excel dengan penanda merah untuk baris bermasalah (batas ukuran file 5 MB, format `.xlsx`, `.xls`, `.csv`), pembuatan kelas & mapel baru secara otomatis saat impor, serta ekspor Rekap Nilai dalam format **1 sheet per kelas** (`Kelas 7A`, dst.) dengan baris **Wali Kelas** (`-` bila belum ada) dan kolom per mata pelajaran berisi **nilai akhir** saja (termasuk tombol Admin **Unduh Rekap Nilai Semua Kelas**).
 - **Undangan Guru via Excel (`undanganGuru`)**: Admin dapat mengunggah daftar guru dan wali kelas lewat Excel tanpa kata sandi; guru baru muncul dengan status **Menunggu login pertama** dan langsung aktif saat menekan **Masuk dengan Akun Google**.
 - **Siap Pasang (PWA)**: Mendukung *Tambahkan ke Layar Utama* dengan path relatif untuk subfolder GitHub Pages (`/LMS-SMP-MUH-ALFURQAN-BJM/`).
 
@@ -92,6 +93,8 @@ Agar tombol **Masuk dengan Akun Google** berfungsi saat aplikasi dibuka melalui 
 5. Klik **Save**.
 6. Tunggu 1–2 menit hingga alamat situs Anda muncul di bagian atas halaman **Pages** (misalnya `https://username.github.io/LMS-SMP-MUH-ALFURQAN-BJM/`).
 
+> **Catatan Pengelola (Cache Browser saat Deploy):** Setiap kali mengunggah perubahan file pada `css/` atau `js/` ke GitHub Pages, **naikkan nilai konstanta `VERSI`** di dalam `index.html` (misalnya dari `'20261213-1'` menjadi `'20261213-2'`). Penanda versi ini otomatis diterapkan ke `css/style.css` dan seluruh modul `js/*.js` lewat *import map* sehingga pengguna langsung menerima pembaruan tanpa perlu tekan `Ctrl+Shift+R`.
+
 > **Catatan Preview AI Studio:** Folder ini juga menyertakan `package.json` minimal (tanpa dependensi/build tool) dan `firebase-applet-config.json` semata-mata agar pratinjau langsung di AI Studio tetap berjalan. Saat di-deploy ke **GitHub Pages** melalui *Deploy from a branch*, GitHub Pages langsung menyajikan `index.html`, `css/`, dan `js/` secara statis tanpa menjalankan build.
 
 ---
@@ -111,7 +114,8 @@ Agar tombol **Masuk dengan Akun Google** berfungsi saat aplikasi dibuka melalui 
    - Untuk pengisian cepat lewat Excel, tekan **Unduh Template Nilai**, isi nilai di Excel (format `.xlsx`/`.xls`/`.csv`, maksimal 5 MB), unggah lewat **Impor Nilai dari Excel**, periksa pratinjau, lalu tekan **Simpan**.
 4. **Unduh Rekap**:
    - Buka menu **Rekap**, lalu pilih tab **Rekap Absen** atau **Rekap Nilai**.
-   - Atur saringan Kelas/Periode/Mapel/KKM, kemudian tekan **Unduh Excel** untuk mengunduh file `.xlsx` rapi (misalnya `Rekap-Absen_Kelas7A_Nov2026.xlsx` atau `Rekap-Nilai_Kelas7A_Matematika_Smt1.xlsx`) atau tekan **Cetak** untuk mencetak laporan.
+   - Atur saringan Kelas/Periode/Mapel/KKM, kemudian tekan **Unduh Excel** untuk mengunduh file `.xlsx` rapi (misalnya `Rekap-Absen_Kelas7A_Nov2026.xlsx` atau `Rekap-Nilai_Kelas7A_SemuaMapel_2026-2027_Smt1.xlsx` dengan format **1 sheet per kelas**, baris **Wali Kelas**, dan kolom per mata pelajaran berisi **nilai akhir**), atau tekan **Cetak** untuk mencetak laporan.
+   - **Unduh Rekap Nilai Semua Kelas (Khusus Admin)**: Pada tab **Rekap Nilai**, Admin dapat memilih tahun ajaran dan semester (termasuk arsip periode lama) untuk mengunduh file `Rekap-Nilai-Semua-Kelas_<TA>_<Smt>.xlsx` dengan format 1 sheet per kelas, baris Wali Kelas (`-` bila belum ada), dan nilai akhir per mata pelajaran.
    - **Catatan Wali Kelas**: Guru yang merangkap sebagai Wali Kelas dapat melihat seluruh mata pelajaran pada kelas perwaliannya di tab **Rekap Nilai**, sementara akun **Wali Kelas saja** langsung masuk ke menu **Rekap**.
 
 ---

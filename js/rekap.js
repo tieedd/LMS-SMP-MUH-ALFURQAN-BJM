@@ -42,8 +42,7 @@ import {
 } from './ui.js';
 import {
   exportRekapAbsenExcel,
-  exportRekapNilaiPerKelasExcel,
-  exportRekapNilaiSemuaKelasExcel
+  exportRekapNilaiPerKelasExcel
 } from './excel.js';
 
 const KKM_STORAGE_KEY = 'al_furqan_rekap_kkm';
@@ -1701,25 +1700,43 @@ async function bukaModalRekapNilaiSemuaKelas() {
         return;
       }
 
+      const petaWaliKelas = await ambilPetaWaliKelas();
+
       const classSheets = kelasUrut.map((kelas) => {
         const siswaList = Array.from(rosterPerKelas.get(kelas).values()).sort((a, b) =>
           String(a.nama || '').localeCompare(String(b.nama || ''), 'id')
         );
-        const nilaiMap = new Map();
+        const bucketNilai = new Map();
         nilaiPeriode.forEach((n) => {
           if (n.kelas === kelas && n.nis && n.mapel) {
-            nilaiMap.set(`${n.nis}\u0000${n.mapel}`, n);
+            const key = `${n.nis}\u0000${n.mapel}`;
+            if (!bucketNilai.has(key)) bucketNilai.set(key, []);
+            bucketNilai.get(key).push(n.akhir);
           }
         });
-        return { kelas, siswaList, nilaiMap };
+        const nilaiMap = new Map();
+        bucketNilai.forEach((arr, key) => {
+          const avg = rataRata(arr);
+          if (avg !== null) {
+            nilaiMap.set(key, avg);
+          }
+        });
+        return {
+          kelas,
+          waliKelas: petaWaliKelas.get(kelas) || '',
+          siswaList,
+          nilaiMap
+        };
       });
 
-      const fileName = exportRekapNilaiSemuaKelasExcel({
+      const fileName = exportRekapNilaiPerKelasExcel({
         tahunAjaran,
         semester,
-        classSheets,
+        kkm: getNilaiKkmSaatIni(),
         mapelList,
-        tanggalCetakLabel: formatTanggalIndonesia(tanggalHariIni())
+        classSheets,
+        tanggalCetakLabel: formatTanggalIndonesia(tanggalHariIni()),
+        semuaKelasAdmin: true
       });
 
       tutupModal();

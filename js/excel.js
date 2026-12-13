@@ -392,7 +392,9 @@ export function exportRekapNilaiPerKelasExcel({
   kkm = 75,
   mapelList = [],
   classSheets = [],
-  tanggalCetakLabel = ''
+  tanggalCetakLabel = '',
+  semuaKelasAdmin = false,
+  fileName = ''
 }) {
   const XLSX = pastikanSheetJS();
   const tglCetak = tanggalCetakLabel || formatTanggalCetakDefault();
@@ -458,109 +460,16 @@ export function exportRekapNilaiPerKelasExcel({
   const mapelPart = bersihkanNamaFile(
     mapelRaw || (/semua/i.test(mapelLabel || '') ? 'SemuaMapel' : mapelLabel) || 'SemuaMapel'
   );
-  const taPart = tahunAjaran ? `_${bersihkanNamaFile(tahunAjaran)}` : '';
+  const taClean = tahunAjaran ? bersihkanNamaFile(tahunAjaran) : '';
+  const taPart = taClean ? `_${taClean}` : '';
   const smtPart = formatSemesterNamaFile(semester, semester);
-  const fileName = `Rekap-Nilai_${kelasPart}_${mapelPart}${taPart}_${smtPart}.xlsx`;
-  tulisWorkbookAman(XLSX, wb, fileName);
-  return fileName;
-}
-
-export function exportRekapNilaiSemuaKelasExcel({
-  tahunAjaran = '',
-  semester = '',
-  classSheets = [],
-  mapelList = [],
-  tanggalCetakLabel = ''
-}) {
-  const XLSX = pastikanSheetJS();
-  const tglCetak = tanggalCetakLabel || formatTanggalCetakDefault();
-  const wb = XLSX.utils.book_new();
-  const usedSheetNames = new Set();
-
-  classSheets.forEach(({ kelas, siswaList = [], nilaiMap = new Map() }) => {
-    const headerGroupRow = ['No', 'NIS', 'Nama'];
-    const headerSubRow = ['', '', ''];
-
-    mapelList.forEach((mapel) => {
-      headerGroupRow.push(mapel, '', '');
-      headerSubRow.push('Tugas', 'ASAS', 'Nilai Akhir');
-    });
-
-    const totalCols = Math.max(headerGroupRow.length, 3);
-    const lastCol = totalCols - 1;
-    const judulKelas = /^kelas\s+/i.test(String(kelas || '')) ? String(kelas) : `Kelas ${kelas}`;
-
-    const sheetData = [
-      [APP_NAME],
-      [`REKAP NILAI SEMUA MATA PELAJARAN — ${judulKelas.toUpperCase()}`],
-      [`Tahun Ajaran: ${tahunAjaran || '-'} | Semester: ${semester || '-'} | Tanggal Cetak: ${tglCetak}`],
-      [],
-      headerGroupRow,
-      headerSubRow
-    ];
-
-    siswaList.forEach((s, idx) => {
-      const row = [idx + 1, s.nis || '', s.nama || ''];
-      mapelList.forEach((mapel) => {
-        const rec = nilaiMap.get(`${s.nis}\u0000${mapel}`);
-        if (!rec) {
-          row.push(null, null, null);
-        } else {
-          row.push(
-            formatSelNilaiExcel(rec.tugas),
-            formatSelNilaiExcel(rec.asas),
-            formatSelNilaiExcel(rec.akhir)
-          );
-        }
-      });
-      sheetData.push(row);
-    });
-
-    const ws = XLSX.utils.aoa_to_sheet(sheetData);
-    const merges = [
-      { s: { r: 0, c: 0 }, e: { r: 0, c: lastCol } },
-      { s: { r: 1, c: 0 }, e: { r: 1, c: lastCol } },
-      { s: { r: 2, c: 0 }, e: { r: 2, c: lastCol } },
-      { s: { r: 4, c: 0 }, e: { r: 5, c: 0 } },
-      { s: { r: 4, c: 1 }, e: { r: 5, c: 1 } },
-      { s: { r: 4, c: 2 }, e: { r: 5, c: 2 } }
-    ];
-
-    mapelList.forEach((_, mIdx) => {
-      const startCol = 3 + mIdx * 3;
-      merges.push({ s: { r: 4, c: startCol }, e: { r: 4, c: startCol + 2 } });
-    });
-    ws['!merges'] = merges;
-
-    const maxNamaLen = siswaList.reduce(
-      (max, s) => Math.max(max, String(s.nama || '').length),
-      16
-    );
-    const maxNisLen = siswaList.reduce(
-      (max, s) => Math.max(max, String(s.nis || '').length),
-      10
-    );
-    const cols = [
-      { wch: 6 },
-      { wch: Math.min(24, Math.max(12, maxNisLen + 3)) },
-      { wch: Math.min(42, Math.max(24, maxNamaLen + 3)) }
-    ];
-    mapelList.forEach((mapel) => {
-      const perColMin = Math.max(10, Math.ceil((String(mapel || '').length + 4) / 3));
-      cols.push({ wch: perColMin }, { wch: perColMin }, { wch: Math.max(12, perColMin) });
-    });
-    ws['!cols'] = cols;
-
-    const rawSheetTitle = /^kelas\s+/i.test(String(kelas || '')) ? String(kelas) : `Kelas ${kelas}`;
-    const sheetName = buatNamaSheetExcelAman(rawSheetTitle, usedSheetNames);
-    XLSX.utils.book_append_sheet(wb, ws, sheetName);
-  });
-
-  const taPart = bersihkanNamaFile(tahunAjaran || 'Periode');
-  const smtPart = formatSemesterNamaFile(semester, semester);
-  const fileName = `Rekap-Nilai-Semua-Kelas_${taPart}_${smtPart}.xlsx`;
-  tulisWorkbookAman(XLSX, wb, fileName);
-  return fileName;
+  const finalFileName =
+    fileName ||
+    (semuaKelasAdmin
+      ? `Rekap-Nilai-Semua-Kelas_${taClean || 'Periode'}_${smtPart}.xlsx`
+      : `Rekap-Nilai_${kelasPart}_${mapelPart}${taPart}_${smtPart}.xlsx`);
+  tulisWorkbookAman(XLSX, wb, finalFileName);
+  return finalFileName;
 }
 
 export function downloadTemplateSiswaExcel(daftarKelas = []) {
