@@ -14,7 +14,12 @@ import {
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import { initFirebase, getFirebaseServices, pesanRamahError, buatIdAman } from './firebase.js';
 import { APP_NAME, APP_SHORT_NAME, SEKOLAH } from './config.js';
-import { bacaDoc, jalankanDenganAksi, resetStatistikBaca } from './ukurBaca.js';
+import {
+  bacaDoc,
+  jalankanDenganAksi,
+  resetStatistikBaca,
+  setKonteksUkurBaca
+} from './ukurBaca.js';
 import { setKonteksCache, hapusSemuaCacheSesi } from './cacheData.js';
 import {
   initNavigasi,
@@ -26,6 +31,7 @@ import {
   adalahWaliSaja,
   onMenuChange,
   initHalamanSiswa,
+  apakahDataAwalTercache,
   muatDataSiswa,
   tampilkanSukses,
   tampilkanError,
@@ -80,6 +86,7 @@ function resetSemuaStateAplikasi() {
   hapusSemuaCacheSesi();
   setKonteksCache({ uid: '', role: '' });
   resetStatistikBaca();
+  setKonteksUkurBaca({ uid: '', peran: '' });
   resetUiState();
   resetAbsenState();
   resetNilaiState();
@@ -540,6 +547,7 @@ async function masukKeAplikasi(user, { paksaRefreshToken = false } = {}) {
   tampilkanErrorLogin('');
   setProfilPengguna(profile);
   setKonteksCache({ uid: profile.uid || user.uid, role: profile.role });
+  setKonteksUkurBaca({ uid: profile.uid || user.uid, peran: profile.role });
 
   const peranLabel = getPeranLabel(profile);
   const nameEl = document.getElementById('sidebar-teacher-name');
@@ -558,7 +566,14 @@ async function masukKeAplikasi(user, { paksaRefreshToken = false } = {}) {
   const menuAwal = adalahWaliSaja(profile) ? 'rekap' : 'absen';
   try {
     terapkanTampilanPeran();
-    await jalankanDenganAksi('login', () => muatDataSiswa({ throwOnError: true }));
+    const subAksiLogin = apakahDataAwalTercache()
+      ? 'cache'
+      : profile.role === 'admin'
+      ? 'admin'
+      : 'guru';
+    await jalankanDenganAksi('login', () => muatDataSiswa({ throwOnError: true }), {
+      subAksi: subAksiLogin
+    });
     if (!masihAktif()) return;
     sembunyikanBannerGagalMuatData();
     console.info('[login] tahap: data dimuat');
@@ -740,7 +755,8 @@ function inisialisasiSekali() {
       await muatDataSiswa({
         paksa: true,
         throwOnError: true,
-        muatSemuaAdmin: menuSaatIni === 'data-siswa' || menuSaatIni === 'data-periode'
+        muatSemuaAdmin: menuSaatIni === 'data-siswa' || menuSaatIni === 'data-periode',
+        muatSemuaGuru: menuSaatIni === 'data-siswa'
       });
       sembunyikanBannerGagalMuatData();
       console.info('[login] tahap: data berhasil dimuat ulang');

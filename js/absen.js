@@ -507,61 +507,63 @@ async function perbaruiRekapAbsenBulanan(kelas, bulan, prevRecords = {}, newReco
   }
 
   // Fallback jika ringkasan bulan ini belum pernah dibuat: hitung dari absensi harian bulan ini saja
-  const awalBulan = `${bulan}-01`;
-  const akhirBulan = `${bulan}-31`;
-  let snap;
-  try {
-    snap = await bacaDocs(
-      query(
-        collection(db, 'absensi'),
-        where('kelas', '==', kelas),
-        where('tanggal', '>=', awalBulan),
-        where('tanggal', '<=', akhirBulan)
-      ),
-      { aksi: 'simpan-absen', koleksi: 'absensi' }
-    );
-  } catch (idxErr) {
-    if (isIndexRequiredError(idxErr)) {
-      throw new Error(
-        'Indeks Firestore untuk absensi (kelas + tanggal) belum dibuat. Hubungi Admin untuk membuatnya lewat tautan di Console atau panduan README.'
+  await jalankanDenganAksi('hitung-rekap-bulan', async () => {
+    const awalBulan = `${bulan}-01`;
+    const akhirBulan = `${bulan}-31`;
+    let snap;
+    try {
+      snap = await bacaDocs(
+        query(
+          collection(db, 'absensi'),
+          where('kelas', '==', kelas),
+          where('tanggal', '>=', awalBulan),
+          where('tanggal', '<=', akhirBulan)
+        ),
+        { aksi: 'hitung-rekap-bulan', koleksi: 'absensi' }
       );
+    } catch (idxErr) {
+      if (isIndexRequiredError(idxErr)) {
+        throw new Error(
+          'Indeks Firestore untuk absensi (kelas + tanggal) belum dibuat. Hubungi Admin untuk membuatnya lewat tautan di Console atau panduan README.'
+        );
+      }
+      throw idxErr;
     }
-    throw idxErr;
-  }
 
-  const ringkasan = {};
+    const ringkasan = {};
 
-  siswaKelas.forEach((s) => {
-    ringkasan[s.nis] = {
-      nama: s.nama,
-      H: 0,
-      S: 0,
-      I: 0,
-      A: 0,
-      total: 0
-    };
-  });
-
-  snap.forEach((d) => {
-    const data = d.data();
-    if (!String(data.tanggal || '').startsWith(bulan)) return;
-    const records = data.records || {};
-    Object.entries(records).forEach(([nis, st]) => {
-      if (!ringkasan[nis]) {
-        ringkasan[nis] = { nama: siswaMap.get(nis)?.nama || nis, H: 0, S: 0, I: 0, A: 0, total: 0 };
-      }
-      if (VALID_CODES.has(st)) {
-        ringkasan[nis][st] += 1;
-        ringkasan[nis].total += 1;
-      }
+    siswaKelas.forEach((s) => {
+      ringkasan[s.nis] = {
+        nama: s.nama,
+        H: 0,
+        S: 0,
+        I: 0,
+        A: 0,
+        total: 0
+      };
     });
-  });
 
-  await setDoc(doc(db, 'rekapAbsen', rekapId), {
-    kelas,
-    bulan,
-    ringkasan,
-    updatedAt: serverTimestamp()
+    snap.forEach((d) => {
+      const data = d.data();
+      if (!String(data.tanggal || '').startsWith(bulan)) return;
+      const records = data.records || {};
+      Object.entries(records).forEach(([nis, st]) => {
+        if (!ringkasan[nis]) {
+          ringkasan[nis] = { nama: siswaMap.get(nis)?.nama || nis, H: 0, S: 0, I: 0, A: 0, total: 0 };
+        }
+        if (VALID_CODES.has(st)) {
+          ringkasan[nis][st] += 1;
+          ringkasan[nis].total += 1;
+        }
+      });
+    });
+
+    await setDoc(doc(db, 'rekapAbsen', rekapId), {
+      kelas,
+      bulan,
+      ringkasan,
+      updatedAt: serverTimestamp()
+    });
   });
 }
 

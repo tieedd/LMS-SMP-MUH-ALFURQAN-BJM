@@ -93,7 +93,7 @@ Agar tombol **Masuk dengan Akun Google** berfungsi saat aplikasi dibuka melalui 
 5. Klik **Save**.
 6. Tunggu 1–2 menit hingga alamat situs Anda muncul di bagian atas halaman **Pages** (misalnya `https://username.github.io/LMS-SMP-MUH-ALFURQAN-BJM/`).
 
-> **Catatan Pengelola (Cache Browser saat Deploy):** Setiap kali mengunggah perubahan file pada `css/` atau `js/` ke GitHub Pages, **naikkan nilai konstanta `VERSI`** di dalam `index.html` (saat ini `'20261214-1'`, misalnya menjadi `'20261214-2'`). Penanda versi ini otomatis diterapkan ke `css/style.css` dan seluruh modul `js/*.js` lewat *import map* sehingga pengguna langsung menerima pembaruan tanpa perlu tekan `Ctrl+Shift+R`.
+> **Catatan Pengelola (Cache Browser saat Deploy):** Setiap kali mengunggah perubahan file pada `css/` atau `js/` ke GitHub Pages, **naikkan nilai konstanta `VERSI`** di dalam `index.html` (saat ini `'20261214-2'`, misalnya menjadi `'20261214-3'`). Penanda versi ini otomatis diterapkan ke `css/style.css` dan seluruh modul `js/*.js` lewat *import map* sehingga pengguna langsung menerima pembaruan tanpa perlu tekan `Ctrl+Shift+R`.
 
 > **Catatan Preview AI Studio:** Folder ini juga menyertakan `package.json` minimal (tanpa dependensi/build tool) dan `firebase-applet-config.json` semata-mata agar pratinjau langsung di AI Studio tetap berjalan. Saat di-deploy ke **GitHub Pages** melalui *Deploy from a branch*, GitHub Pages langsung menyajikan `index.html`, `css/`, dan `js/` secara statis tanpa menjalankan build.
 
@@ -101,16 +101,18 @@ Agar tombol **Masuk dengan Akun Google** berfungsi saat aplikasi dibuka melalui 
 
 ## (f2) Indeks Komposit Firestore yang Dibutuhkan
 
-Untuk menghemat kuota pembacaan Firestore, query cadangan `absensi` bulanan menggunakan filter `kelas == ...` sekaligus rentang tanggal (`tanggal >= ...` dan `tanggal <= ...`). Jika dokumen `rekapAbsen` bulan terkait belum tersedia, Firestore memerlukan satu **Composite Index** pada koleksi `absensi`:
+Untuk menghemat kuota pembacaan Firestore, query cadangan `absensi` bulanan menggunakan filter kesetaraan (`kelas == ...`) sekaligus rentang tanggal (`tanggal >= ...` dan `tanggal <= ...`). Jika dokumen `rekapAbsen` bulan terkait belum pernah dibuat (misalnya absen hari pertama pada bulan baru), Firestore memerlukan **Composite Index** pada koleksi `absensi`:
 
-1. Buka [Firebase Console](https://console.firebase.google.com/) > **Build > Firestore Database** (pastikan memilih database yang benar sesuai `firestoreDatabaseId`).
-2. Masuk ke tab **Indexes > Composite**, lalu klik **Create index**:
+1. Buka [Firebase Console](https://console.firebase.google.com/) > pilih project sekolah Anda.
+2. Pada menu kiri, masuk ke **Build > Firestore Database**, lalu pastikan memilih database yang benar sesuai `firestoreDatabaseId` di `firebase-config.js`.
+3. Buka tab **Indexes** > sub-tab **Composite**, lalu klik **Create index**:
    - **Collection ID**: `absensi`
    - **Fields indexed**:
-     1. `kelas` — **Ascending**
-     2. `tanggal` — **Ascending**
+     1. Field: `kelas` — Order: **Ascending**
+     2. Field: `tanggal` — Order: **Ascending**
    - **Query scope**: **Collection**
-3. Klik **Create** dan tunggu hingga status berubah dari *Building* menjadi *Enabled* (atau cukup klik tautan pembuatan indeks otomatis yang muncul di pesan galat Console browser bila query pertama kali dijalankan).
+4. Klik **Create** dan tunggu 1–3 menit sampai status berubah dari *Building* menjadi *Enabled*.
+5. **Cara Cepat jika Muncul Galat `"requires an index"`:** Jika aplikasi sempat menampilkan pesan bahwa indeks `absensi (kelas + tanggal)` belum dibuat saat simpan absen pertama di bulan baru, buka **Developer Console** browser (`F12` > tab **Console**). Pesan galat Firestore selalu menyertakan tautan `https://console.firebase.google.com/...` — klik tautan tersebut sambil login sebagai pemilik project Firebase untuk mengisi form indeks secara otomatis, lalu klik **Create**.
 
 ---
 
@@ -143,5 +145,5 @@ Admin sekolah disarankan melakukan pencadangan data secara berkala:
 2. Pada panel **Cadangkan Data Sekolah**, tekan tombol **Cadangkan Semua Data ke Excel** lalu konfirmasi perkiraan jumlah dokumen yang akan dibaca.
 3. Aplikasi akan mengunduh satu file Excel (`Cadangan_Data_LMS_Al_Furqan_YYYY-MM-DD.xlsx`) berisi 12 lembar kerja (*sheet*) lengkap: **Data Siswa**, **Daftar Kelas**, **Mata Pelajaran**, **Absensi Harian**, **Rekap Absen Bulanan**, **Nilai Siswa**, **Akun Pengguna**, **Undangan Guru**, **Arsip Kelas**, **Riwayat Periode**, dan **Pengaturan** (Bobot Nilai, KKM, & Periode Aktif).
 4. Untuk memulihkan data tanpa menghapus data yang ada, gunakan panel **Pulihkan Data dari Cadangan (Restore)** pada halaman yang sama, konfirmasi perkiraan pembacaan, lalu periksa pratinjau sebelum menulis.
-5. Di bagian bawah halaman **Cadangan Data**, panel **Pembacaan sesi ini** menampilkan ringkasan jumlah pembacaan Firestore per aksi dan per koleksi selama sesi berjalan. Untuk menyegarkan cache sesi secara manual di menu apa saja, gunakan tombol **Muat ulang data** di bagian atas area konten.
+5. Di bagian bawah halaman **Cadangan Data**, panel **Pembacaan sesi ini** (khusus Admin) menampilkan ringkasan jumlah pembacaan Firestore per aksi dan per koleksi selama sesi berjalan, disertai tabel **Anggaran baca** yang membandingkan **Pemakaian Terbesar** setiap aksi dengan **Batas** dokumennya (baris bertanda merah **Melebihi** jika melewati batas). Untuk menyegarkan cache sesi secara manual di menu apa saja, gunakan tombol **Muat ulang data** di bagian atas area konten.
 6. Simpan file cadangan di Google Drive sekolah atau komputer tata usaha.

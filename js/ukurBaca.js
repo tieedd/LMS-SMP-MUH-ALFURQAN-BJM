@@ -3,11 +3,14 @@ import {
   getDocs,
   getCountFromServer
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import { getBatasAnggaranBaca } from './config.js';
 
 export const DAFTAR_AKSI_BACA = [
   'login',
+  'akun-guru',
   'buka-absen',
   'simpan-absen',
+  'hitung-rekap-bulan',
   'buka-nilai',
   'simpan-nilai',
   'rekap-absen',
@@ -19,13 +22,25 @@ export const DAFTAR_AKSI_BACA = [
 
 const LABEL_AKSI = {
   login: 'Login & Muat Awal',
+  'login:guru': 'Login Guru / Wali',
+  'login:admin': 'Login Admin',
+  'login:cache': 'Login (Cache Sesi)',
+  'akun-guru': 'Akun Guru',
   'buka-absen': 'Buka Absen',
   'simpan-absen': 'Simpan Absen',
+  'hitung-rekap-bulan': 'Hitung Ulang Rekap Bulan',
   'buka-nilai': 'Buka Nilai',
   'simpan-nilai': 'Simpan Nilai',
   'rekap-absen': 'Rekap Absen',
+  'rekap-absen:kelas': 'Rekap Absen (Per Kelas)',
+  'rekap-absen:semua': 'Rekap Absen (Semua Kelas)',
   'rekap-nilai': 'Rekap Nilai',
+  'rekap-nilai:mapel': 'Rekap Nilai (Per Mapel)',
+  'rekap-nilai:kelas': 'Rekap Nilai (Per Kelas)',
+  'rekap-nilai:semua': 'Rekap Nilai (Semua Kelas)',
   ekspor: 'Ekspor Excel',
+  'ekspor:kelas': 'Ekspor Excel (Per Kelas)',
+  'ekspor:semua': 'Ekspor Excel (Semua Kelas)',
   cadangan: 'Cadangan & Restore',
   lainnya: 'Lainnya'
 };
@@ -39,11 +54,14 @@ function buatStateAwal() {
     totalQuery: 0,
     totalCount: 0,
     perAksi: {},
-    perKoleksi: {}
+    perKoleksi: {},
+    puncakPerAksi: {},
+    pelanggaran: []
   };
 }
 
 let state = buatStateAwal();
+let konteksPengguna = { uid: '', peran: '' };
 const aksiStack = [];
 const listeners = new Set();
 
@@ -140,6 +158,13 @@ function kabariListener() {
   }
 }
 
+export function setKonteksUkurBaca({ uid = '', peran = '' } = {}) {
+  konteksPengguna = {
+    uid: String(uid || '').trim(),
+    peran: String(peran || '').trim()
+  };
+}
+
 export function setAksiAktif(aksi) {
   const clean = String(aksi || '').trim();
   if (!clean) {
@@ -152,14 +177,58 @@ export function setAksiAktif(aksi) {
   }
 }
 
-export async function jalankanDenganAksi(aksi, fn) {
+export async function jalankanDenganAksi(aksi, fn, { subAksi = '' } = {}) {
   const clean = DAFTAR_AKSI_BACA.includes(aksi) ? aksi : 'lainnya';
+  const cleanSub = String(subAksi || '').trim();
+  const kunciAnggaran = cleanSub ? `${clean}:${cleanSub}` : clean;
+  const batas = getBatasAnggaranBaca(clean, cleanSub);
+  const bacaSebelum = state.totalDocReads;
+
   aksiStack.push(clean);
   try {
     return await fn();
   } finally {
     const idx = aksiStack.lastIndexOf(clean);
     if (idx !== -1) aksiStack.splice(idx, 1);
+
+    const dipakai = Math.max(0, state.totalDocReads - bacaSebelum);
+    const melebihi = batas !== null && dipakai > batas;
+    const prevPuncak = state.puncakPerAksi[kunciAnggaran];
+
+    if (!prevPuncak || dipakai >= prevPuncak.terpakai) {
+      state.puncakPerAksi[kunciAnggaran] = {
+        kunci: kunciAnggaran,
+        aksi: clean,
+        subAksi: cleanSub,
+        terpakai: prevPuncak ? Math.max(prevPuncak.terpakai, dipakai) : dipakai,
+        batas,
+        melebihi: prevPuncak ? Boolean(prevPuncak.melebihi || melebihi) : melebihi,
+        terakhirPada: Date.now()
+      };
+    }
+
+    if (melebihi) {
+      console.warn(
+        `[ukurBaca] MELEBIHI anggaran: ${kunciAnggaran} (${dipakai} > ${batas}) [peran: ${
+          konteksPengguna.peran || '-'
+        }]`
+      );
+      state.pelanggaran.push({
+        waktu: Date.now(),
+        aksi: clean,
+        subAksi: cleanSub,
+        kunci: kunciAnggaran,
+        terpakai: dipakai,
+        batas,
+        peran: konteksPengguna.peran || '',
+        uid: konteksPengguna.uid || ''
+      });
+      if (state.pelanggaran.length > 100) {
+        state.pelanggaran.shift();
+      }
+    }
+
+    kabariListener();
   }
 }
 
@@ -235,7 +304,9 @@ export function getStatistikBaca() {
     totalQuery: state.totalQuery,
     totalCount: state.totalCount,
     perAksi: JSON.parse(JSON.stringify(state.perAksi)),
-    perKoleksi: JSON.parse(JSON.stringify(state.perKoleksi))
+    perKoleksi: JSON.parse(JSON.stringify(state.perKoleksi)),
+    puncakPerAksi: JSON.parse(JSON.stringify(state.puncakPerAksi)),
+    pelanggaran: JSON.parse(JSON.stringify(state.pelanggaran))
   };
 }
 
@@ -274,6 +345,15 @@ export function cetakRingkasanBaca() {
       Count: val.countCalls
     }));
 
+  const rowsAnggaran = Object.values(snap.puncakPerAksi || {})
+    .sort((a, b) => Number(b.melebihi) - Number(a.melebihi) || b.terpakai - a.terpakai)
+    .map((item) => ({
+      Aksi: item.kunci,
+      PemakaianTerbesar: item.terpakai,
+      Batas: item.batas === null ? 'Tanpa batas' : item.batas,
+      Status: item.melebihi ? 'Melebihi' : 'Aman'
+    }));
+
   console.info(
     `[ukurBaca] Total pembacaan sesi ini: ${snap.totalDocReads} dokumen (${snap.totalDocsReturned} dokumen diterima, ${snap.totalGetDoc} getDoc, ${snap.totalQuery} query, ${snap.totalCount} count).`
   );
@@ -283,6 +363,9 @@ export function cetakRingkasanBaca() {
   if (rowsKoleksi.length > 0) {
     console.table(rowsKoleksi);
   }
+  if (rowsAnggaran.length > 0) {
+    console.table(rowsAnggaran);
+  }
   return snap;
 }
 
@@ -290,7 +373,7 @@ export function renderPanelStatistikBaca({ tampilkan = true } = {}) {
   const box = document.getElementById('cadangan-read-stats-box');
   if (!box) return;
 
-  if (!tampilkan) {
+  if (!tampilkan || konteksPengguna.peran !== 'admin') {
     box.hidden = true;
     box.innerHTML = '';
     return;
@@ -307,6 +390,11 @@ export function renderPanelStatistikBaca({ tampilkan = true } = {}) {
     minute: '2-digit',
     second: '2-digit'
   });
+
+  const entriAnggaran = Object.values(snap.puncakPerAksi || {}).sort(
+    (a, b) => Number(b.melebihi) - Number(a.melebihi) || b.terpakai - a.terpakai
+  );
+  const jumlahPelanggaran = Array.isArray(snap.pelanggaran) ? snap.pelanggaran.length : 0;
 
   box.hidden = false;
   box.innerHTML = `
@@ -414,6 +502,52 @@ export function renderPanelStatistikBaca({ tampilkan = true } = {}) {
             `
         }
       </div>
+    </div>
+
+    <div class="read-budget-block">
+      <h3 class="read-stats-heading">Anggaran baca</h3>
+      ${
+        jumlahPelanggaran > 0
+          ? `<p class="read-budget-alert">Terdeteksi ${jumlahPelanggaran} kali pemakaian melebihi batas anggaran pada sesi ini.</p>`
+          : ''
+      }
+      ${
+        entriAnggaran.length === 0
+          ? '<p class="section-hint">Belum ada aksi dengan anggaran tercatat pada sesi ini.</p>'
+          : `
+            <div class="read-stats-table-block">
+              <table class="data-table data-table--compact">
+                <thead>
+                  <tr>
+                    <th>Aksi</th>
+                    <th class="td-num">Pemakaian Terbesar</th>
+                    <th class="td-num">Batas</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${entriAnggaran
+                    .map((item) => {
+                      const label = LABEL_AKSI[item.kunci] || LABEL_AKSI[item.aksi] || item.kunci;
+                      const batasTeks = item.batas === null ? 'Tanpa batas' : String(item.batas);
+                      const statusHtml = item.melebihi
+                        ? '<span class="status-badge status-badge--danger">Melebihi</span>'
+                        : '<span class="status-badge status-badge--ok">Aman</span>';
+                      return `
+                        <tr class="${item.melebihi ? 'read-budget-row--exceeded' : ''}">
+                          <td>${escapeHtmlStat(label)} <span class="read-stats-code">(${escapeHtmlStat(item.kunci)})</span></td>
+                          <td class="td-num"><strong>${item.terpakai}</strong></td>
+                          <td class="td-num">${escapeHtmlStat(batasTeks)}</td>
+                          <td>${statusHtml}</td>
+                        </tr>
+                      `;
+                    })
+                    .join('')}
+                </tbody>
+              </table>
+            </div>
+          `
+      }
     </div>
   `;
 

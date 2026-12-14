@@ -248,11 +248,22 @@ function sinkronVisibilitasFilterAbsen() {
 }
 
 async function muatDataRekapAbsen(paksaMuatUlang = false) {
-  return await jalankanDenganAksi('rekap-absen', async () => {
-    if (ambilDanResetRefreshRekap('absen')) {
-      cacheRekapAbsenPerFilter.clear();
-      hapusCachePrefix('rekap_absen:');
-    }
+  const kelasDiizinkanAwal = getKelasYangDiizinkan();
+  const kelasDipilihAwal = document.getElementById('rekap-absen-kelas')?.value || '';
+  const jumlahKelasTarget = kelasDipilihAwal
+    ? 1
+    : Array.isArray(kelasDiizinkanAwal)
+    ? new Set(kelasDiizinkanAwal.filter(Boolean)).size
+    : 0;
+  const subAksi = jumlahKelasTarget === 1 ? 'kelas' : 'semua';
+
+  return await jalankanDenganAksi(
+    'rekap-absen',
+    async () => {
+      if (ambilDanResetRefreshRekap('absen')) {
+        cacheRekapAbsenPerFilter.clear();
+        hapusCachePrefix('rekap_absen:');
+      }
 
     const { db } = getFirebaseServices();
     const role = getPeranPengguna();
@@ -448,7 +459,9 @@ async function muatDataRekapAbsen(paksaMuatUlang = false) {
     }
 
     renderRekapAbsen();
-  });
+    },
+    { subAksi }
+  );
 }
 
 function hitungRekapAbsen() {
@@ -910,85 +923,108 @@ function ambilPetaWaliKelas() {
 }
 
 async function muatDataRekapNilai(paksaMuatUlang = false) {
-  return await jalankanDenganAksi('rekap-nilai', async () => {
-    const perluRefresh = ambilDanResetRefreshRekap('nilai');
-    if (perluRefresh) {
-      cacheRekapNilaiPerFilter.clear();
-      hapusCachePrefix('rekap_nilai:');
-    }
+  const kelasDipilihAwal = document.getElementById('rekap-nilai-kelas')?.value || '';
+  const mapelDipilihAwal = document.getElementById('rekap-nilai-mapel')?.value || '';
+  const kelasDiizinkanAwal = getKelasYangDiizinkan();
+  const singleKelas =
+    Boolean(kelasDipilihAwal) ||
+    (Array.isArray(kelasDiizinkanAwal) &&
+      new Set(kelasDiizinkanAwal.filter(Boolean)).size === 1);
+  const subAksi = !singleKelas
+    ? 'semua'
+    : mapelDipilihAwal
+    ? 'mapel'
+    : 'kelas';
 
-    const { db } = getFirebaseServices();
-    const role = getPeranPengguna();
-    const kelasDiizinkan = getKelasYangDiizinkan();
-    const mapelDiizinkan = getMapelYangDiizinkan();
-    const kelasDipilih = document.getElementById('rekap-nilai-kelas')?.value || '';
-    const mapelDipilih = document.getElementById('rekap-nilai-mapel')?.value || '';
-    const { tahunAjaran, semester, tahunAwal } = getPeriodeAktif();
-
-    if (
-      (Array.isArray(kelasDiizinkan) && kelasDiizinkan.length === 0) ||
-      (!isAdmin() &&
-        kelasDipilih &&
-        Array.isArray(kelasDiizinkan) &&
-        !kelasDiizinkan.includes(kelasDipilih))
-    ) {
-      cacheNilai = [];
-      sinkronDropdownMapelRekap();
-      renderRekapNilai();
-      return;
-    }
-
-    // Admin WAJIB memilih kelas terlebih dahulu; jangan pernah membaca seluruh koleksi 'nilai'
-    if (role === 'admin' && !kelasDipilih) {
-      cacheNilai = [];
-      sinkronDropdownMapelRekap();
-      renderRekapNilai();
-      return;
-    }
-
-    const scopeKelas =
-      role === 'admin'
-        ? kelasDipilih
-        : kelasDipilih || '__SEMUA_DIIZINKAN__';
-    const filterKey = `${tahunAjaran}|${semester}|${scopeKelas}|${mapelDipilih}`;
-    const allMapelsKey = `${tahunAjaran}|${semester}|${scopeKelas}|`;
-
-    const ambilDariCacheRekap = (key) => {
-      if (cacheRekapNilaiPerFilter.has(key)) {
-        return cacheRekapNilaiPerFilter.get(key);
+  return await jalankanDenganAksi(
+    'rekap-nilai',
+    async () => {
+      const perluRefresh = ambilDanResetRefreshRekap('nilai');
+      if (perluRefresh) {
+        cacheRekapNilaiPerFilter.clear();
+        hapusCachePrefix('rekap_nilai:');
       }
-      const sess = ambilCache(`rekap_nilai:${key}`);
-      if (Array.isArray(sess)) {
-        cacheRekapNilaiPerFilter.set(key, sess);
-        return sess;
-      }
-      return null;
-    };
 
-    if (!paksaMuatUlang) {
-      const cached = ambilDariCacheRekap(filterKey);
-      if (cached) {
-        cacheNilai = cached;
-        if (kelasDipilih) {
-          await pastikanSiswaKelas(kelasDipilih, { aksi: 'rekap-nilai' });
-        }
+      const { db } = getFirebaseServices();
+      const role = getPeranPengguna();
+      const kelasDiizinkan = getKelasYangDiizinkan();
+      const mapelDiizinkan = getMapelYangDiizinkan();
+      const kelasDipilih = document.getElementById('rekap-nilai-kelas')?.value || '';
+      const mapelDipilih = document.getElementById('rekap-nilai-mapel')?.value || '';
+      const { tahunAjaran, semester, tahunAwal } = getPeriodeAktif();
+
+      if (
+        (Array.isArray(kelasDiizinkan) && kelasDiizinkan.length === 0) ||
+        (!isAdmin() &&
+          kelasDipilih &&
+          Array.isArray(kelasDiizinkan) &&
+          !kelasDiizinkan.includes(kelasDipilih))
+      ) {
+        cacheNilai = [];
         sinkronDropdownMapelRekap();
         renderRekapNilai();
         return;
       }
-      if (mapelDipilih) {
-        const cachedAllMapel = ambilDariCacheRekap(allMapelsKey);
-        if (cachedAllMapel) {
-          cacheNilai = cachedAllMapel;
-          if (kelasDipilih) {
-            await pastikanSiswaKelas(kelasDipilih, { aksi: 'rekap-nilai' });
-          }
+
+      // Admin WAJIB memilih kelas terlebih dahulu; jangan pernah membaca seluruh koleksi 'nilai'
+      if (role === 'admin' && !kelasDipilih) {
+        cacheNilai = [];
+        sinkronDropdownMapelRekap();
+        renderRekapNilai();
+        return;
+      }
+
+      const scopeKelas =
+        role === 'admin'
+          ? kelasDipilih
+          : kelasDipilih || '__SEMUA_DIIZINKAN__';
+      const filterKey = `${tahunAjaran}|${semester}|${scopeKelas}|${mapelDipilih}`;
+      const allMapelsKey = `${tahunAjaran}|${semester}|${scopeKelas}|`;
+
+      const ambilDariCacheRekap = (key) => {
+        if (cacheRekapNilaiPerFilter.has(key)) {
+          return cacheRekapNilaiPerFilter.get(key);
+        }
+        const sess = ambilCache(`rekap_nilai:${key}`);
+        if (Array.isArray(sess)) {
+          cacheRekapNilaiPerFilter.set(key, sess);
+          return sess;
+        }
+        return null;
+      };
+
+      const pastikanSiswaUntukFilter = async () => {
+        if (kelasDipilih) {
+          await pastikanSiswaKelas(kelasDipilih, { aksi: 'rekap-nilai' });
+        } else if (Array.isArray(kelasDiizinkan) && kelasDiizinkan.length > 0) {
+          await Promise.all(
+            Array.from(new Set(kelasDiizinkan.filter(Boolean))).map((k) =>
+              pastikanSiswaKelas(k, { aksi: 'rekap-nilai' })
+            )
+          );
+        }
+      };
+
+      if (!paksaMuatUlang) {
+        const cached = ambilDariCacheRekap(filterKey);
+        if (cached) {
+          cacheNilai = cached;
+          await pastikanSiswaUntukFilter();
           sinkronDropdownMapelRekap();
           renderRekapNilai();
           return;
         }
+        if (mapelDipilih) {
+          const cachedAllMapel = ambilDariCacheRekap(allMapelsKey);
+          if (cachedAllMapel) {
+            cacheNilai = cachedAllMapel;
+            await pastikanSiswaUntukFilter();
+            sinkronDropdownMapelRekap();
+            renderRekapNilai();
+            return;
+          }
+        }
       }
-    }
 
     try {
       cacheNilai = [];
@@ -1111,7 +1147,9 @@ async function muatDataRekapNilai(paksaMuatUlang = false) {
     }
 
     renderRekapNilai();
-  });
+    },
+    { subAksi }
+  );
 }
 
 function hitungRekapNilai() {
@@ -1584,7 +1622,17 @@ export function initHalamanRekap() {
 
   // Unduh Excel Rekap Nilai (1 sheet per kelas, kolom mapel berisi nilai akhir)
   document.getElementById('btn-export-rekap-nilai')?.addEventListener('click', () => {
-    jalankanDenganAksi('ekspor', async () => {
+    const kelasAwal = document.getElementById('rekap-nilai-kelas')?.value || '';
+    const kelasDiizinkanAwal = getKelasYangDiizinkan();
+    const singleKelas =
+      Boolean(kelasAwal) ||
+      (Array.isArray(kelasDiizinkanAwal) &&
+        new Set(kelasDiizinkanAwal.filter(Boolean)).size === 1);
+    const subAksi = singleKelas ? 'kelas' : 'semua';
+
+    jalankanDenganAksi(
+      'ekspor',
+      async () => {
       const btn = document.getElementById('btn-export-rekap-nilai');
       const labelAwal = btn ? btn.textContent : 'Unduh Excel';
 
@@ -1721,7 +1769,9 @@ export function initHalamanRekap() {
           btn.textContent = labelAwal;
         }
       }
-    });
+      },
+      { subAksi }
+    );
   });
 
   // Unduh Rekap Nilai Semua Kelas (Khusus Admin)
@@ -1869,7 +1919,9 @@ async function bukaModalRekapNilaiSemuaKelas() {
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    await jalankanDenganAksi('ekspor', async () => {
+    await jalankanDenganAksi(
+      'ekspor',
+      async () => {
       const tahunAjaran = taSelect?.value || periodeAktif.tahunAjaran;
       const semester = smtSelect?.value === 'Genap' ? 'Genap' : 'Ganjil';
       const adalahTahunAktif = tahunAjaran === periodeAktif.tahunAjaran;
@@ -2062,7 +2114,9 @@ async function bukaModalRekapNilaiSemuaKelas() {
           submitBtn.textContent = 'Unduh File Excel';
         }
       }
-    });
+      },
+      { subAksi: 'semua' }
+    );
   });
 
   bukaModal({

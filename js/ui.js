@@ -30,6 +30,7 @@ import {
   bacaDoc,
   bacaDocs,
   hitungDokumen,
+  jalankanDenganAksi,
   renderPanelStatistikBaca
 } from './ukurBaca.js';
 import {
@@ -611,7 +612,16 @@ export function aturMenuAktif(menu) {
   }
 
   if (menu === 'data-siswa') {
-    muatDataSiswa({ muatSemuaAdmin: adminMode });
+    const filterKelas = document.getElementById('siswa-filter-kelas')?.value || '';
+    muatDataSiswa({
+      muatSemuaAdmin: adminMode,
+      muatSemuaGuru: !adminMode && !filterKelas
+    }).then(() => {
+      if (!adminMode && filterKelas) {
+        return pastikanSiswaKelas(filterKelas).then(() => renderHalamanSiswa());
+      }
+      return undefined;
+    });
   } else if (menu === 'data-akademik' && adminMode) {
     muatDataKelasDanMapel().then(() => renderHalamanAkademik());
   } else if (menu === 'data-akun' && adminMode) {
@@ -1097,10 +1107,48 @@ export async function pastikanSemuaSiswaAdmin({ paksa = false } = {}) {
   return await muatDataSiswa({ paksa, muatSemuaAdmin: true });
 }
 
+function pilihKelasAwalSiswa() {
+  const kelasDiizinkan = getKelasYangDiizinkan();
+  if (!Array.isArray(kelasDiizinkan) || kelasDiizinkan.length === 0) return '';
+  const kelasUnik = Array.from(new Set(kelasDiizinkan.filter(Boolean))).sort((a, b) =>
+    a.localeCompare(b, 'id')
+  );
+  if (kelasUnik.length === 0) return '';
+
+  const kandidatSelectIds = [
+    'absen-kelas',
+    'nilai-kelas',
+    'rekap-absen-kelas',
+    'rekap-nilai-kelas',
+    'siswa-filter-kelas'
+  ];
+  for (const id of kandidatSelectIds) {
+    const val = document.getElementById(id)?.value || '';
+    if (val && kelasUnik.includes(val)) {
+      return val;
+    }
+  }
+
+  const kelasInput = getKelasInputDiizinkan() || [];
+  const awalInput = kelasInput.find((k) => kelasUnik.includes(k));
+  return awalInput || kelasUnik[0];
+}
+
+export function apakahDataAwalTercache() {
+  if (!ambilCache('periodeAktif')) return false;
+  if (!Array.isArray(ambilCache('kelas'))) return false;
+  if (!Array.isArray(ambilCache('mapel'))) return false;
+  if (getPeranPengguna() === 'admin') return true;
+  const kelasAwal = pilihKelasAwalSiswa();
+  if (!kelasAwal) return true;
+  return Array.isArray(ambilCache(`siswa_kelas:${kelasAwal}`));
+}
+
 export async function muatDataSiswa({
   paksa = false,
   throwOnError = false,
-  muatSemuaAdmin = false
+  muatSemuaAdmin = false,
+  muatSemuaGuru = false
 } = {}) {
   const { db } = getFirebaseServices();
   const role = getPeranPengguna();
@@ -1171,8 +1219,9 @@ export async function muatDataSiswa({
       return daftarSiswa;
     }
 
-    // Guru / Wali Kelas: muat per kelas dan manfaatkan cache per kelas
+    // Guru / Wali Kelas: saat login hanya muat 1 kelas awal yang ditampilkan; kelas lain on-demand via pastikanSiswaKelas
     const kelasUnik = Array.from(new Set((kelasDiizinkan || []).filter(Boolean)));
+    const kelasAwal = muatSemuaGuru ? '' : pilihKelasAwalSiswa();
     const terkumpul = [];
     const kelasPerluQuery = [];
 
@@ -1181,7 +1230,7 @@ export async function muatDataSiswa({
       if (Array.isArray(ck)) {
         terkumpul.push(...ck);
         loadedSiswaKelasSet.add(k);
-      } else {
+      } else if (muatSemuaGuru || k === kelasAwal) {
         kelasPerluQuery.push(k);
       }
     });
@@ -4022,31 +4071,36 @@ async function simpanHasilImportGuruBatch() {
 
 export async function muatDaftarAkun(render = true) {
   if (!isAdmin()) return;
-  const { db } = getFirebaseServices();
-  try {
-    const [usersSnap, undanganSnap] = await Promise.all([
-      bacaDocs(collection(db, 'users'), { koleksi: 'users' }),
-      bacaDocs(collection(db, 'undanganGuru'), { koleksi: 'undanganGuru' })
-    ]);
-    const list = [];
-    usersSnap.forEach((d) => list.push({ id: d.id, ...d.data() }));
-    list.sort((a, b) => String(a.nama || '').localeCompare(String(b.nama || ''), 'id'));
-    daftarAkun = list;
-
-    const invites = [];
-    undanganSnap.forEach((d) => invites.push({ id: d.id, ...d.data() }));
-    invites.sort((a, b) => String(a.nama || '').localeCompare(String(b.nama || ''), 'id'));
-    daftarUndanganGuru = invites;
-
-    akunSudahDimuat = true;
-    if (render) renderDaftarAkun();
-  } catch (error) {
+  return await jalankanDenganAksi('akun-guru', async () => {
+    const { db } = getFirebaseServices();
     try {
-      handleFirestoreError(error, OperationType.LIST, 'users');
-    } catch (wrapped) {
-      tampilkanError(wrapped.friendlyMessage);
+      const [usersSnap, undanganSnap] = await Promise.all([
+        bacaDocs(collection(db, 'users'), { aksi: 'akun-guru', koleksi: 'users' }),
+        bacaDocs(collection(db, 'undanganGuru'), {
+          aksi: 'akun-guru',
+          koleksi: 'undanganGuru'
+        })
+      ]);
+      const list = [];
+      usersSnap.forEach((d) => list.push({ id: d.id, ...d.data() }));
+      list.sort((a, b) => String(a.nama || '').localeCompare(String(b.nama || ''), 'id'));
+      daftarAkun = list;
+
+      const invites = [];
+      undanganSnap.forEach((d) => invites.push({ id: d.id, ...d.data() }));
+      invites.sort((a, b) => String(a.nama || '').localeCompare(String(b.nama || ''), 'id'));
+      daftarUndanganGuru = invites;
+
+      akunSudahDimuat = true;
+      if (render) renderDaftarAkun();
+    } catch (error) {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'users');
+      } catch (wrapped) {
+        tampilkanError(wrapped.friendlyMessage);
+      }
     }
-  }
+  });
 }
 
 function renderDaftarAkun() {
@@ -4373,7 +4427,9 @@ export async function cadangkanSemuaDataExcel() {
   const { db } = getFirebaseServices();
 
   try {
-    const estimasiTotal = await perkiraanPembacaanSemuaKoleksi('cadangan');
+    return await jalankanDenganAksi('cadangan', async () => {
+      try {
+        const estimasiTotal = await perkiraanPembacaanSemuaKoleksi('cadangan');
     let lastBackupTs = 0;
     try {
       lastBackupTs = Number(window.localStorage?.getItem(LAST_BACKUP_TS_KEY) || 0);
@@ -4700,6 +4756,8 @@ export async function cadangkanSemuaDataExcel() {
     });
     tampilkanError(pesan);
     return false;
+  }
+    });
   } finally {
     sedangBackupExcel = false;
     if (btn) {
@@ -4720,7 +4778,18 @@ export function initHalamanSiswa() {
   document.getElementById('btn-tambah-akun')?.addEventListener('click', () => bukaFormAkun(null));
   document.getElementById('btn-cadangkan-excel')?.addEventListener('click', cadangkanSemuaDataExcel);
   document.getElementById('siswa-cari')?.addEventListener('input', renderHalamanSiswa);
-  document.getElementById('siswa-filter-kelas')?.addEventListener('change', renderHalamanSiswa);
+  document.getElementById('siswa-filter-kelas')?.addEventListener('change', async () => {
+    const filterKelas = document.getElementById('siswa-filter-kelas')?.value || '';
+    if (!isAdmin()) {
+      if (filterKelas) {
+        await pastikanSiswaKelas(filterKelas);
+      } else {
+        await muatDataSiswa({ muatSemuaGuru: true });
+        return;
+      }
+    }
+    renderHalamanSiswa();
+  });
   document.getElementById('siswa-filter-status')?.addEventListener('change', renderHalamanSiswa);
 
   document.getElementById('btn-template-excel')?.addEventListener('click', () => {

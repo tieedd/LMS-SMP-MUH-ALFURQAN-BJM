@@ -2719,3 +2719,28 @@ a:focus-visible {
   padding: 8px 10px;
   font-size: 14px;
 }
+
+.read-budget-block {
+  margin-top: 16px;
+}
+
+.read-budget-alert {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid #fca5a5;
+  background-color: #fef2f2;
+  color: #b91c1c;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.read-budget-row--exceeded {
+  background-color: #fef2f2 !important;
+  color: #991b1b;
+}
+
+.read-budget-row--exceeded td {
+  border-bottom-color: #fecaca;
+}
+
