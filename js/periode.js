@@ -1,8 +1,6 @@
 import {
   collection,
   doc,
-  getDoc,
-  getDocs,
   setDoc,
   updateDoc,
   query,
@@ -27,6 +25,7 @@ import {
   getDaftarKelas,
   getDaftarKelasMaster,
   muatDataSiswa,
+  pastikanSemuaSiswaAdmin,
   cadangkanSemuaDataExcel,
   apakahCadanganPromosiSudahDiunduh,
   resetStatusCadanganPromosi,
@@ -38,6 +37,8 @@ import {
   tandaiRekapPerluRefresh
 } from './ui.js';
 import { resetCacheNilaiUntukPeriodeBaru } from './nilai.js';
+import { bacaDoc, bacaDocs } from './ukurBaca.js';
+import { ambilCache, simpanCache, hapusCache, hapusCachePrefix } from './cacheData.js';
 
 const PROMOSI_BATCH_SIZE = 5;
 const TAHUN_AJARAN_RE = /^\d{4}-\d{4}$/;
@@ -117,20 +118,34 @@ function labelJenisRiwayat(jenis) {
 
 async function muatRiwayatPeriode(paksa = false) {
   if (!isAdmin()) return [];
-  if (riwayatSudahDimuat && !paksa) return riwayatCache;
+  if (!paksa) {
+    if (riwayatSudahDimuat) return riwayatCache;
+    const cached = ambilCache('riwayatPeriode');
+    if (Array.isArray(cached)) {
+      riwayatCache = cached;
+      riwayatSudahDimuat = true;
+      return riwayatCache;
+    }
+  }
 
   const { db } = getFirebaseServices();
   try {
-    const snap = await getDocs(collection(db, 'riwayatPeriode'));
-    const list = [];
-    snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
-    list.sort((a, b) => {
-      const ta = typeof a.createdAt?.toMillis === 'function' ? a.createdAt.toMillis() : 0;
-      const tb = typeof b.createdAt?.toMillis === 'function' ? b.createdAt.toMillis() : 0;
-      return tb - ta;
+    const snap = await bacaDocs(collection(db, 'riwayatPeriode'), {
+      koleksi: 'riwayatPeriode'
     });
+    const list = [];
+    snap.forEach((d) => {
+      const data = d.data() || {};
+      list.push({
+        id: d.id,
+        ...data,
+        createdAtMs: typeof data.createdAt?.toMillis === 'function' ? data.createdAt.toMillis() : Number(data.createdAtMs || 0)
+      });
+    });
+    list.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
     riwayatCache = list;
     riwayatSudahDimuat = true;
+    simpanCache('riwayatPeriode', list);
   } catch (error) {
     try {
       handleFirestoreError(error, OperationType.LIST, 'riwayatPeriode');
@@ -483,7 +498,7 @@ async function simpanPengaturanPeriodeAwal(tahunAjaranRaw, semesterRaw) {
   try {
     const { db } = getFirebaseServices();
     const periodeRef = doc(db, 'pengaturan', 'periodeAktif');
-    const existingSnap = await getDoc(periodeRef);
+    const existingSnap = await bacaDoc(periodeRef, { koleksi: 'pengaturan' });
     const tahunAwal = existingSnap.exists()
       ? existingSnap.data()?.tahunAwal || tahunAjaran
       : tahunAjaran;
@@ -508,6 +523,7 @@ async function simpanPengaturanPeriodeAwal(tahunAjaranRaw, semesterRaw) {
       updatedAt: serverTimestamp()
     });
 
+    hapusCache('riwayatPeriode');
     setPeriodeAktifLokal({ tahunAjaran, semester, tahunAwal, sudahDiatur: true });
     resetCacheNilaiUntukPeriodeBaru();
     targetTahunAjaranInput = hitungTahunAjaranBerikutnya(tahunAjaran);
@@ -550,7 +566,7 @@ async function lanjutKeSemesterGenap() {
   try {
     const { db } = getFirebaseServices();
     const periodeRef = doc(db, 'pengaturan', 'periodeAktif');
-    const existingSnap = await getDoc(periodeRef);
+    const existingSnap = await bacaDoc(periodeRef, { koleksi: 'pengaturan' });
     const tahunAwal = existingSnap.exists()
       ? existingSnap.data()?.tahunAwal || periode.tahunAwal || periode.tahunAjaran
       : periode.tahunAwal || periode.tahunAjaran;
@@ -575,6 +591,7 @@ async function lanjutKeSemesterGenap() {
       updatedAt: serverTimestamp()
     });
 
+    hapusCache('riwayatPeriode');
     setPeriodeAktifLokal({
       tahunAjaran: periode.tahunAjaran,
       semester: 'Genap',
@@ -618,7 +635,7 @@ async function eksekusiRencanaPromosi({
   };
 
   // 1. Pastikan semua kelas tujuan (termasuk kelas baru) ada di koleksi kelas (baca langsung dari server agar aman saat resume)
-  const allKelasSnap = await getDocs(collection(db, 'kelas'));
+  const allKelasSnap = await bacaDocs(collection(db, 'kelas'), { koleksi: 'kelas' });
   const kelasExistingDocs = [];
   const kelasExistingSet = new Set();
   allKelasSnap.forEach((d) => {
@@ -654,7 +671,7 @@ async function eksekusiRencanaPromosi({
   }
 
   // 2. Hitung siswa yang masih perlu diperbarui berdasarkan data server saat ini (aman bila resume, tidak mempromosikan dua kali)
-  const allSiswaSnap = await getDocs(collection(db, 'siswa'));
+  const allSiswaSnap = await bacaDocs(collection(db, 'siswa'), { koleksi: 'siswa' });
   const allSiswaServerMap = new Map();
   allSiswaSnap.forEach((d) => {
     const data = d.data() || {};
@@ -725,7 +742,7 @@ async function eksekusiRencanaPromosi({
   // 4. Perbarui pengaturan/periodeAktif (pertahankan tahunAwal yang sudah ada)
   setProgress('Menyimpan periode aktif baru...');
   const periodeRef = doc(db, 'pengaturan', 'periodeAktif');
-  const existingPeriodeSnap = await getDoc(periodeRef);
+  const existingPeriodeSnap = await bacaDoc(periodeRef, { koleksi: 'pengaturan' });
   const tahunAwal = existingPeriodeSnap.exists()
     ? existingPeriodeSnap.data()?.tahunAwal || getPeriodeAktif().tahunAwal || dariTahunAjaran
     : getPeriodeAktif().tahunAwal || dariTahunAjaran;
@@ -743,6 +760,10 @@ async function eksekusiRencanaPromosi({
     updatedAt: serverTimestamp()
   });
 
+  hapusCache('kelas');
+  hapusCache('siswa_all');
+  hapusCachePrefix('siswa_kelas:');
+  hapusCache('riwayatPeriode');
   setPeriodeAktifLokal({
     tahunAjaran: keTahunAjaran,
     semester: 'Ganjil',
@@ -756,16 +777,18 @@ async function eksekusiRencanaPromosi({
   pilihanPromosiPerKelas.clear();
   targetTahunAjaranInput = hitungTahunAjaranBerikutnya(keTahunAjaran);
 
-  await muatDataSiswa();
+  await muatDataSiswa({ paksa: true, muatSemuaAdmin: true });
   await muatRiwayatPeriode(true);
 }
 
 async function simpanArsipKelasSebelumPromosi(dariTahunAjaran) {
   const { db } = getFirebaseServices();
   const [existingArsipSnap, allSiswaSnap, allKelasSnap] = await Promise.all([
-    getDocs(query(collection(db, 'arsipKelas'), where('tahunAjaran', '==', dariTahunAjaran))),
-    getDocs(collection(db, 'siswa')),
-    getDocs(collection(db, 'kelas'))
+    bacaDocs(query(collection(db, 'arsipKelas'), where('tahunAjaran', '==', dariTahunAjaran)), {
+      koleksi: 'arsipKelas'
+    }),
+    bacaDocs(collection(db, 'siswa'), { koleksi: 'siswa' }),
+    bacaDocs(collection(db, 'kelas'), { koleksi: 'kelas' })
   ]);
 
   const kelasSudahDiarsip = new Set();
@@ -1408,8 +1431,11 @@ export function renderHalamanPeriode() {
 
 export async function muatHalamanPeriode() {
   if (!isAdmin()) return;
-  await muatPeriodeAktif({ paksa: true });
-  await muatRiwayatPeriode(true);
+  await Promise.all([
+    muatPeriodeAktif(),
+    pastikanSemuaSiswaAdmin(),
+    muatRiwayatPeriode(false)
+  ]);
   renderHalamanPeriode();
 }
 

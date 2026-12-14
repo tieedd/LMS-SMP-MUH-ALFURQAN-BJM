@@ -1,7 +1,5 @@
 import {
   collection,
-  getDoc,
-  getDocs,
   doc,
   setDoc,
   updateDoc,
@@ -31,8 +29,10 @@ import {
   isiDataContohSiswa,
   bukaModal,
   tutupModal,
-  tandaiRekapPerluRefresh
+  tandaiRekapPerluRefresh,
+  pastikanSiswaKelas
 } from './ui.js';
+import { bacaDoc, bacaDocs, jalankanDenganAksi } from './ukurBaca.js';
 
 const STATUS_OPTIONS = [
   { code: 'H', label: 'Hadir', desc: 'Siswa masuk kelas' },
@@ -171,16 +171,29 @@ function renderDaftarAbsen() {
     return;
   }
 
-  const semuaSiswa = getDaftarSiswaAktif();
-  if (semuaSiswa.length === 0) {
+  const kelas = getKelasTerpilih();
+  if (!kelas) {
     if (saveBar) saveBar.hidden = true;
-    if (isAdmin()) {
+    container.innerHTML = `
+      <div class="empty-state">
+        <h2 class="empty-title">Langkah 1 · Pilih Kelas</h2>
+        <p class="empty-desc">Silakan pilih kelas terlebih dahulu pada kotak di atas untuk menampilkan daftar siswa.</p>
+      </div>
+    `;
+    perbaruiRingkasan();
+    return;
+  }
+
+  const siswaList = getSiswaTersaring();
+  if (siswaList.length === 0) {
+    if (saveBar) saveBar.hidden = true;
+    const semuaSiswa = getDaftarSiswaAktif();
+    if (semuaSiswa.length === 0 && isAdmin()) {
       container.innerHTML = `
         <div class="empty-state">
-          <h2 class="empty-title">Belum Ada Data Siswa</h2>
+          <h2 class="empty-title">Belum Ada Siswa di Kelas ${escapeHtml(kelas)}</h2>
           <p class="empty-desc">
-            Untuk mulai mencatat absen harian, silakan isi daftar siswa terlebih dahulu di menu
-            Data Siswa, atau gunakan 10 siswa contoh untuk mencoba.
+            Silakan isi daftar siswa terlebih dahulu di menu Data Siswa, atau gunakan 10 siswa contoh untuk mencoba.
           </p>
           <div class="empty-actions">
             <button type="button" id="btn-absen-ke-siswa" class="btn btn-primary">
@@ -198,7 +211,7 @@ function renderDaftarAbsen() {
       container
         .querySelector('#btn-absen-contoh')
         ?.addEventListener('click', isiDataContohSiswa);
-    } else {
+    } else if (!isAdmin() && semuaSiswa.length === 0) {
       container.innerHTML = `
         <div class="empty-state">
           <h2 class="empty-title">Belum Ada Siswa di Kelas Anda</h2>
@@ -207,33 +220,14 @@ function renderDaftarAbsen() {
           </p>
         </div>
       `;
+    } else {
+      container.innerHTML = `
+        <div class="empty-state">
+          <h2 class="empty-title">Tidak Ada Siswa di Kelas ${escapeHtml(kelas)}</h2>
+          <p class="empty-desc">Silakan pilih kelas lain atau tambahkan siswa ke kelas ini.</p>
+        </div>
+      `;
     }
-    perbaruiRingkasan();
-    return;
-  }
-
-  const kelas = getKelasTerpilih();
-  if (!kelas) {
-    if (saveBar) saveBar.hidden = true;
-    container.innerHTML = `
-      <div class="empty-state">
-        <h2 class="empty-title">Langkah 1 · Pilih Kelas</h2>
-        <p class="empty-desc">Silakan pilih kelas terlebih dahulu pada kotak di atas untuk menampilkan daftar siswa.</p>
-      </div>
-    `;
-    perbaruiRingkasan();
-    return;
-  }
-
-  const siswaList = getSiswaTersaring();
-  if (siswaList.length === 0) {
-    if (saveBar) saveBar.hidden = true;
-    container.innerHTML = `
-      <div class="empty-state">
-        <h2 class="empty-title">Tidak Ada Siswa di Kelas ${escapeHtml(kelas)}</h2>
-        <p class="empty-desc">Silakan pilih kelas lain atau tambahkan siswa ke kelas ini.</p>
-      </div>
-    `;
     perbaruiRingkasan();
     return;
   }
@@ -344,65 +338,87 @@ function renderDaftarAbsen() {
   perbaruiRingkasan();
 }
 
+function isPermissionDeniedError(error) {
+  const code = String(error?.code || '').toLowerCase();
+  const msg = String(error?.message || '').toLowerCase();
+  return code === 'permission-denied' || msg.includes('missing or insufficient permissions');
+}
+
+function isIndexRequiredError(error) {
+  const code = String(error?.code || '').toLowerCase();
+  const msg = String(error?.message || '').toLowerCase();
+  return code === 'failed-precondition' || msg.includes('requires an index');
+}
+
 export async function muatHalamanAbsen() {
-  const tanggalInput = document.getElementById('absen-tanggal');
-  const tanggal = tanggalInput?.value || tanggalHariIni();
-  if (tanggalInput && !tanggalInput.value) {
-    tanggalInput.value = tanggal;
-  }
-
-  const siswaList = getSiswaTersaring();
-  absenDraft = new Map();
-  absenRecordsAwal = {};
-  absensiSudahAda = false;
-  siswaList.forEach((s) => {
-    absenDraft.set(s.nis, 'H');
-  });
-
-  const kelas = getKelasTerpilih();
-  const kelasDiizinkan = getKelasInputDiizinkan();
-  if (
-    !kelas ||
-    siswaList.length === 0 ||
-    (!isAdmin() && Array.isArray(kelasDiizinkan) && !kelasDiizinkan.includes(kelas))
-  ) {
-    perbaruiBannerSudahAda('', '');
-    renderDaftarAbsen();
-    return;
-  }
-
-  const { db } = getFirebaseServices();
-  const absensiId = buatIdAman(`${kelas}_${tanggal}`);
-
-  try {
-    const snap = await getDocs(
-      query(
-        collection(db, 'absensi'),
-        where('kelas', '==', kelas),
-        where('tanggal', '==', tanggal)
-      )
-    );
-    if (!snap.empty) {
-      absensiSudahAda = true;
-      const records = snap.docs[0].data().records || {};
-      absenRecordsAwal = { ...records };
-      siswaList.forEach((s) => {
-        const val = records[s.nis];
-        if (VALID_CODES.has(val)) {
-          absenDraft.set(s.nis, val);
-        }
-      });
+  return await jalankanDenganAksi('buka-absen', async () => {
+    const tanggalInput = document.getElementById('absen-tanggal');
+    const tanggal = tanggalInput?.value || tanggalHariIni();
+    if (tanggalInput && !tanggalInput.value) {
+      tanggalInput.value = tanggal;
     }
-  } catch (error) {
+
+    absenDraft = new Map();
+    absenRecordsAwal = {};
+    absensiSudahAda = false;
+
+    const kelas = getKelasTerpilih();
+    const kelasDiizinkan = getKelasInputDiizinkan();
+    if (
+      !kelas ||
+      (!isAdmin() && Array.isArray(kelasDiizinkan) && !kelasDiizinkan.includes(kelas))
+    ) {
+      perbaruiBannerSudahAda('', '');
+      renderDaftarAbsen();
+      return;
+    }
+
+    await pastikanSiswaKelas(kelas, { aksi: 'buka-absen' });
+    const siswaList = getSiswaTersaring();
+    siswaList.forEach((s) => {
+      absenDraft.set(s.nis, 'H');
+    });
+
+    if (siswaList.length === 0) {
+      perbaruiBannerSudahAda('', '');
+      renderDaftarAbsen();
+      return;
+    }
+
+    const { db } = getFirebaseServices();
+    const absensiId = buatIdAman(`${kelas}_${tanggal}`);
+
     try {
-      handleFirestoreError(error, OperationType.GET, `absensi/${absensiId}`);
-    } catch (wrapped) {
-      tampilkanError(pesanRamahError(wrapped));
+      const snap = await bacaDocs(
+        query(
+          collection(db, 'absensi'),
+          where('kelas', '==', kelas),
+          where('tanggal', '==', tanggal)
+        ),
+        { aksi: 'buka-absen', koleksi: 'absensi' }
+      );
+      if (!snap.empty) {
+        absensiSudahAda = true;
+        const records = snap.docs[0].data().records || {};
+        absenRecordsAwal = { ...records };
+        siswaList.forEach((s) => {
+          const val = records[s.nis];
+          if (VALID_CODES.has(val)) {
+            absenDraft.set(s.nis, val);
+          }
+        });
+      }
+    } catch (error) {
+      try {
+        handleFirestoreError(error, OperationType.GET, `absensi/${absensiId}`);
+      } catch (wrapped) {
+        tampilkanError(pesanRamahError(wrapped));
+      }
     }
-  }
 
-  perbaruiBannerSudahAda(kelas, tanggal);
-  renderDaftarAbsen();
+    perbaruiBannerSudahAda(kelas, tanggal);
+    renderDaftarAbsen();
+  });
 }
 
 async function perbaruiRekapAbsenBulanan(kelas, bulan, prevRecords = {}, newRecords = {}) {
@@ -411,14 +427,27 @@ async function perbaruiRekapAbsenBulanan(kelas, bulan, prevRecords = {}, newReco
   const siswaMap = new Map(siswaKelas.map((s) => [s.nis, s]));
   const rekapId = buatIdAman(`${kelas}_${bulan}`);
 
-  // Hemat pembacaan: cek rekapAbsen bulan tersebut lebih dulu; jika sudah ada cukup perbarui selisihnya
-  const rekapSnap = await getDocs(query(collection(db, 'rekapAbsen'), where('kelas', '==', kelas)));
-  const docBulanIni = rekapSnap.docs.find(
-    (d) => d.id === rekapId || d.data().bulan === bulan
-  );
+  // Hemat pembacaan: ambil 1 dokumen rekapAbsen bulan tersebut secara langsung; jika belum ada baru hitung fallback bulan itu
+  let docBulanIniSnap = null;
+  try {
+    const snap = await bacaDoc(doc(db, 'rekapAbsen', rekapId), {
+      aksi: 'simpan-absen',
+      koleksi: 'rekapAbsen'
+    });
+    if (snap.exists()) {
+      docBulanIniSnap = snap;
+    }
+  } catch (err) {
+    const diizinkan = getKelasInputDiizinkan();
+    const bolehAksesKelas =
+      !isAdmin() && (!Array.isArray(diizinkan) || diizinkan.includes(kelas));
+    if (!(bolehAksesKelas && isPermissionDeniedError(err))) {
+      throw err;
+    }
+  }
 
-  if (docBulanIni) {
-    const existingData = docBulanIni.data()?.ringkasan || {};
+  if (docBulanIniSnap) {
+    const existingData = docBulanIniSnap.data()?.ringkasan || {};
     const ringkasan = {};
 
     Object.entries(existingData).forEach(([nis, item]) => {
@@ -477,8 +506,29 @@ async function perbaruiRekapAbsenBulanan(kelas, bulan, prevRecords = {}, newReco
     return;
   }
 
-  // Fallback jika ringkasan bulan ini belum pernah dibuat: hitung dari absensi harian bulan ini
-  const snap = await getDocs(query(collection(db, 'absensi'), where('kelas', '==', kelas)));
+  // Fallback jika ringkasan bulan ini belum pernah dibuat: hitung dari absensi harian bulan ini saja
+  const awalBulan = `${bulan}-01`;
+  const akhirBulan = `${bulan}-31`;
+  let snap;
+  try {
+    snap = await bacaDocs(
+      query(
+        collection(db, 'absensi'),
+        where('kelas', '==', kelas),
+        where('tanggal', '>=', awalBulan),
+        where('tanggal', '<=', akhirBulan)
+      ),
+      { aksi: 'simpan-absen', koleksi: 'absensi' }
+    );
+  } catch (idxErr) {
+    if (isIndexRequiredError(idxErr)) {
+      throw new Error(
+        'Indeks Firestore untuk absensi (kelas + tanggal) belum dibuat. Hubungi Admin untuk membuatnya lewat tautan di Console atau panduan README.'
+      );
+    }
+    throw idxErr;
+  }
+
   const ringkasan = {};
 
   siswaKelas.forEach((s) => {
@@ -516,76 +566,78 @@ async function perbaruiRekapAbsenBulanan(kelas, bulan, prevRecords = {}, newReco
 }
 
 async function simpanAbsen() {
-  const tanggal = document.getElementById('absen-tanggal')?.value;
-  const kelas = getKelasTerpilih();
+  return await jalankanDenganAksi('simpan-absen', async () => {
+    const tanggal = document.getElementById('absen-tanggal')?.value;
+    const kelas = getKelasTerpilih();
 
-  if (!kelas) {
-    tampilkanError('Silakan pilih kelas pada Langkah 1 terlebih dahulu.');
-    return;
-  }
-  if (!tanggal || !/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) {
-    tampilkanError('Silakan pilih tanggal absen yang valid pada Langkah 2.');
-    return;
-  }
-
-  const siswaList = getSiswaTersaring();
-  if (siswaList.length === 0) {
-    tampilkanError('Belum ada siswa di kelas ini untuk disimpan absennya.');
-    return;
-  }
-
-  const btn = document.getElementById('btn-simpan-absen');
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = 'Menyimpan Absen...';
-  }
-
-  const { db } = getFirebaseServices();
-  const absensiId = buatIdAman(`${kelas}_${tanggal}`);
-  const records = {};
-  siswaList.forEach((s) => {
-    const st = absenDraft.get(s.nis);
-    records[s.nis] = VALID_CODES.has(st) ? st : 'H';
-  });
-
-  const prevRecords = absensiSudahAda ? { ...absenRecordsAwal } : {};
-
-  try {
-    const ref = doc(db, 'absensi', absensiId);
-    if (absensiSudahAda) {
-      await updateDoc(ref, {
-        records,
-        updatedAt: serverTimestamp()
-      });
-    } else {
-      await setDoc(ref, {
-        tanggal,
-        kelas,
-        records,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      });
-      absensiSudahAda = true;
+    if (!kelas) {
+      tampilkanError('Silakan pilih kelas pada Langkah 1 terlebih dahulu.');
+      return;
+    }
+    if (!tanggal || !/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) {
+      tampilkanError('Silakan pilih tanggal absen yang valid pada Langkah 2.');
+      return;
     }
 
-    await perbaruiRekapAbsenBulanan(kelas, tanggal.slice(0, 7), prevRecords, records);
-    absenRecordsAwal = { ...records };
-    tandaiRekapPerluRefresh('absen');
-    perbaruiBannerSudahAda(kelas, tanggal);
-
-    tampilkanSuksesBesar('Berhasil disimpan ✓');
-  } catch (error) {
-    try {
-      handleFirestoreError(error, OperationType.WRITE, `absensi/${absensiId}`);
-    } catch (wrapped) {
-      tampilkanError(pesanRamahError(wrapped));
+    const siswaList = getSiswaTersaring();
+    if (siswaList.length === 0) {
+      tampilkanError('Belum ada siswa di kelas ini untuk disimpan absennya.');
+      return;
     }
-  } finally {
+
+    const btn = document.getElementById('btn-simpan-absen');
     if (btn) {
-      btn.disabled = false;
-      btn.textContent = 'Simpan Absen';
+      btn.disabled = true;
+      btn.textContent = 'Menyimpan Absen...';
     }
-  }
+
+    const { db } = getFirebaseServices();
+    const absensiId = buatIdAman(`${kelas}_${tanggal}`);
+    const records = {};
+    siswaList.forEach((s) => {
+      const st = absenDraft.get(s.nis);
+      records[s.nis] = VALID_CODES.has(st) ? st : 'H';
+    });
+
+    const prevRecords = absensiSudahAda ? { ...absenRecordsAwal } : {};
+
+    try {
+      const ref = doc(db, 'absensi', absensiId);
+      if (absensiSudahAda) {
+        await updateDoc(ref, {
+          records,
+          updatedAt: serverTimestamp()
+        });
+      } else {
+        await setDoc(ref, {
+          tanggal,
+          kelas,
+          records,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+        absensiSudahAda = true;
+      }
+
+      await perbaruiRekapAbsenBulanan(kelas, tanggal.slice(0, 7), prevRecords, records);
+      absenRecordsAwal = { ...records };
+      tandaiRekapPerluRefresh('absen');
+      perbaruiBannerSudahAda(kelas, tanggal);
+
+      tampilkanSuksesBesar('Berhasil disimpan ✓');
+    } catch (error) {
+      try {
+        handleFirestoreError(error, OperationType.WRITE, `absensi/${absensiId}`);
+      } catch (wrapped) {
+        tampilkanError(pesanRamahError(wrapped));
+      }
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Simpan Absen';
+      }
+    }
+  });
 }
 
 export function initHalamanAbsen() {

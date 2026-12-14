@@ -1,8 +1,6 @@
 import {
   collection,
   doc,
-  getDoc,
-  getDocs,
   writeBatch,
   Timestamp,
   serverTimestamp
@@ -25,12 +23,16 @@ import {
   muatPeriodeAktif,
   muatDataSiswa,
   muatDaftarAkun,
-  tandaiRekapPerluRefresh
+  tandaiRekapPerluRefresh,
+  perkiraanPembacaanSemuaKoleksi
 } from './ui.js';
 import { resetCacheNilaiUntukPeriodeBaru } from './nilai.js';
 import { resetStateAplikasi as resetPeriodeState } from './periode.js';
+import { bacaDoc, bacaDocs, jalankanDenganAksi } from './ukurBaca.js';
+import { hapusSemuaCacheSesi } from './cacheData.js';
 
 const RESTORE_BATCH_SIZE = 5;
+const LAST_RESTORE_READ_TS_KEY = 'al_furqan_last_restore_read_ts';
 
 const URUTAN_KOLEKSI_RESTORE = [
   { key: 'pengaturan', label: 'Pengaturan Sekolah' },
@@ -243,19 +245,19 @@ async function muatPetaServerUntukRestore(db) {
     arsipSnap,
     riwayatSnap
   ] = await Promise.all([
-    getDoc(doc(db, 'pengaturan', 'bobotNilai')),
-    getDoc(doc(db, 'pengaturan', 'kkm')),
-    getDoc(doc(db, 'pengaturan', 'periodeAktif')),
-    getDocs(collection(db, 'kelas')),
-    getDocs(collection(db, 'mapel')),
-    getDocs(collection(db, 'undanganGuru')),
-    getDocs(collection(db, 'users')),
-    getDocs(collection(db, 'siswa')),
-    getDocs(collection(db, 'absensi')),
-    getDocs(collection(db, 'rekapAbsen')),
-    getDocs(collection(db, 'nilai')),
-    getDocs(collection(db, 'arsipKelas')),
-    getDocs(collection(db, 'riwayatPeriode'))
+    bacaDoc(doc(db, 'pengaturan', 'bobotNilai'), { aksi: 'cadangan', koleksi: 'pengaturan' }),
+    bacaDoc(doc(db, 'pengaturan', 'kkm'), { aksi: 'cadangan', koleksi: 'pengaturan' }),
+    bacaDoc(doc(db, 'pengaturan', 'periodeAktif'), { aksi: 'cadangan', koleksi: 'pengaturan' }),
+    bacaDocs(collection(db, 'kelas'), { aksi: 'cadangan', koleksi: 'kelas' }),
+    bacaDocs(collection(db, 'mapel'), { aksi: 'cadangan', koleksi: 'mapel' }),
+    bacaDocs(collection(db, 'undanganGuru'), { aksi: 'cadangan', koleksi: 'undanganGuru' }),
+    bacaDocs(collection(db, 'users'), { aksi: 'cadangan', koleksi: 'users' }),
+    bacaDocs(collection(db, 'siswa'), { aksi: 'cadangan', koleksi: 'siswa' }),
+    bacaDocs(collection(db, 'absensi'), { aksi: 'cadangan', koleksi: 'absensi' }),
+    bacaDocs(collection(db, 'rekapAbsen'), { aksi: 'cadangan', koleksi: 'rekapAbsen' }),
+    bacaDocs(collection(db, 'nilai'), { aksi: 'cadangan', koleksi: 'nilai' }),
+    bacaDocs(collection(db, 'arsipKelas'), { aksi: 'cadangan', koleksi: 'arsipKelas' }),
+    bacaDocs(collection(db, 'riwayatPeriode'), { aksi: 'cadangan', koleksi: 'riwayatPeriode' })
   ]);
 
   const pengMap = serverMaps.get('pengaturan');
@@ -951,12 +953,15 @@ async function jalankanRestore() {
     }
 
     // Segarkan cache aplikasi agar seluruh menu langsung memakai data hasil restore
+    hapusSemuaCacheSesi();
     resetPeriodeState();
     resetCacheNilaiUntukPeriodeBaru();
     tandaiRekapPerluRefresh('semua');
-    await muatPeriodeAktif({ paksa: true });
-    await muatDataSiswa();
-    await muatDaftarAkun(false);
+    await jalankanDenganAksi('cadangan', async () => {
+      await muatPeriodeAktif({ paksa: true });
+      await muatDataSiswa({ paksa: true });
+      await muatDaftarAkun(false);
+    });
 
     restorePreviewState = null;
     renderPratinjauRestore();
@@ -1016,15 +1021,58 @@ export function initHalamanRestore() {
     }
 
     try {
-      tampilkanInfo('Sedang membaca file cadangan dan membandingkan dengan database...');
-      const parsed = await parseBackupExcelFile(file);
-      const { db, auth } = getFirebaseServices();
-      const serverMaps = await muatPetaServerUntukRestore(db);
-      restorePreviewState = susunRencanaRestore(parsed, serverMaps, auth.currentUser);
-      renderPratinjauRestore();
-      tampilkanSukses(
-        `File "${file.name}" siap ditinjau: ${restorePreviewState.totals.baru} baru, ${restorePreviewState.totals.berbeda} berbeda, ${restorePreviewState.totals.sama} sama.`
-      );
+      await jalankanDenganAksi('cadangan', async () => {
+        tampilkanInfo('Sedang memvalidasi file cadangan...');
+        const parsed = await parseBackupExcelFile(file);
+
+        let estimasiTotal = 0;
+        try {
+          estimasiTotal = await perkiraanPembacaanSemuaKoleksi('cadangan');
+        } catch {
+          estimasiTotal = 0;
+        }
+
+        let lastTs = 0;
+        try {
+          lastTs = Number(window.localStorage?.getItem(LAST_RESTORE_READ_TS_KEY) || 0);
+        } catch {
+          lastTs = 0;
+        }
+        const baruSaja = lastTs > 0 && Date.now() - lastTs < 24 * 60 * 60 * 1000;
+        const catatan24Jam = baruSaja
+          ? ' Catatan: Pemuatan pembanding restore baru saja dijalankan dalam 24 jam terakhir.'
+          : '';
+
+        const yakin = await konfirmasiAksi({
+          title: 'Bandingkan File Cadangan dengan Database?',
+          message:
+            (estimasiTotal > 0
+              ? `Perkiraan pembacaan: ${estimasiTotal} dokumen. Jalankan hanya bila perlu.`
+              : 'Sistem akan membaca seluruh koleksi database untuk menyusun pratinjau perbandingan.') +
+            catatan24Jam,
+          confirmLabel: 'Ya, Muat Pratinjau'
+        });
+
+        if (!yakin) {
+          restorePreviewState = null;
+          renderPratinjauRestore();
+          return;
+        }
+
+        tampilkanInfo('Sedang membandingkan isi file cadangan dengan database...');
+        const { db, auth } = getFirebaseServices();
+        const serverMaps = await muatPetaServerUntukRestore(db);
+        try {
+          window.localStorage?.setItem(LAST_RESTORE_READ_TS_KEY, String(Date.now()));
+        } catch {
+          // abaikan
+        }
+        restorePreviewState = susunRencanaRestore(parsed, serverMaps, auth.currentUser);
+        renderPratinjauRestore();
+        tampilkanSukses(
+          `File "${file.name}" siap ditinjau: ${restorePreviewState.totals.baru} baru, ${restorePreviewState.totals.berbeda} berbeda, ${restorePreviewState.totals.sama} sama.`
+        );
+      });
     } catch (error) {
       restorePreviewState = null;
       renderPratinjauRestore();

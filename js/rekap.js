@@ -1,8 +1,6 @@
 import {
   collection,
   doc,
-  getDoc,
-  getDocs,
   setDoc,
   query,
   where,
@@ -22,7 +20,10 @@ import {
   formatTanggalIndonesia,
   formatBulanIndonesia,
   getDaftarSiswaAktif,
+  getDaftarKelasMaster,
   getDaftarMapelMaster,
+  getDaftarAkunMaster,
+  isAkunSudahDimuat,
   getProfilPengguna,
   getPeranPengguna,
   getKelasYangDiizinkan,
@@ -36,14 +37,19 @@ import {
   isAdmin,
   tampilkanSukses,
   tampilkanError,
+  konfirmasiAksi,
   bukaModal,
   tutupModal,
-  ambilDanResetRefreshRekap
+  ambilDanResetRefreshRekap,
+  pastikanSiswaKelas,
+  pastikanSemuaSiswaAdmin
 } from './ui.js';
 import {
   exportRekapAbsenExcel,
   exportRekapNilaiPerKelasExcel
 } from './excel.js';
+import { bacaDoc, bacaDocs, hitungDokumen, jalankanDenganAksi } from './ukurBaca.js';
+import { ambilCache, simpanCache, hapusCachePrefix } from './cacheData.js';
 
 const KKM_STORAGE_KEY = 'al_furqan_rekap_kkm';
 
@@ -53,10 +59,16 @@ let cacheAbsensiFallback = [];
 let menggunakanFallbackAbsensi = false;
 let jumlahDokumenRekapDibaca = 0;
 
+const cacheRekapNilaiPerFilter = new Map();
 let cacheNilai = [];
-let nilaiRekapSudahDimuat = false;
 let tabRekapAktif = 'absen';
 let kkmSudahDimuatDariServer = false;
+
+function isIndexRequiredError(error) {
+  const code = String(error?.code || '').toLowerCase();
+  const msg = String(error?.message || '').toLowerCase();
+  return code === 'failed-precondition' || msg.includes('requires an index');
+}
 
 function getNilaiKkmSaatIni() {
   const input = document.getElementById('rekap-nilai-kkm');
@@ -79,20 +91,33 @@ function predikatNilai(angka) {
 // Pengaturan KKM (Default Sekolah di Firestore pengaturan/kkm + Ubah Langsung)
 // ==========================================================================
 
-async function muatKkmAwal() {
+async function muatKkmAwal(paksa = false) {
   const input = document.getElementById('rekap-nilai-kkm');
   const btnSimpan = document.getElementById('btn-simpan-kkm');
   if (btnSimpan) {
     btnSimpan.hidden = !isAdmin();
   }
 
-  if (kkmSudahDimuatDariServer) return;
+  if (!paksa && kkmSudahDimuatDariServer) return;
+
+  if (!paksa) {
+    const cachedKkm = ambilCache('kkm');
+    if (typeof cachedKkm === 'number' && !Number.isNaN(cachedKkm) && cachedKkm >= 0 && cachedKkm <= 100) {
+      kkmSudahDimuatDariServer = true;
+      if (input) input.value = String(cachedKkm);
+      return;
+    }
+  }
+
   kkmSudahDimuatDariServer = true;
 
   let kkmTerpilih = 75;
   try {
     const { db } = getFirebaseServices();
-    const snap = await getDoc(doc(db, 'pengaturan', 'kkm'));
+    const snap = await bacaDoc(doc(db, 'pengaturan', 'kkm'), {
+      aksi: tabRekapAktif === 'nilai' ? 'rekap-nilai' : 'rekap-absen',
+      koleksi: 'pengaturan'
+    });
     if (snap.exists()) {
       const val = Number(snap.data().kkm);
       if (!Number.isNaN(val) && val >= 0 && val <= 100) {
@@ -107,6 +132,7 @@ async function muatKkmAwal() {
         }
       }
     }
+    simpanCache('kkm', kkmTerpilih);
   } catch {
     const savedLocal = window.localStorage.getItem(KKM_STORAGE_KEY);
     if (savedLocal !== null) {
@@ -145,6 +171,8 @@ async function simpanKkmSekolah() {
       kkm,
       updatedAt: serverTimestamp()
     });
+    kkmSudahDimuatDariServer = true;
+    simpanCache('kkm', kkm);
     window.localStorage.setItem(KKM_STORAGE_KEY, String(kkm));
     tampilkanSukses(`KKM sekolah (${kkm}) berhasil disimpan.`);
     renderRekapNilai();
@@ -220,154 +248,207 @@ function sinkronVisibilitasFilterAbsen() {
 }
 
 async function muatDataRekapAbsen(paksaMuatUlang = false) {
-  if (ambilDanResetRefreshRekap('absen')) {
-    cacheRekapAbsenPerFilter.clear();
-  }
+  return await jalankanDenganAksi('rekap-absen', async () => {
+    if (ambilDanResetRefreshRekap('absen')) {
+      cacheRekapAbsenPerFilter.clear();
+      hapusCachePrefix('rekap_absen:');
+    }
 
-  const { db } = getFirebaseServices();
-  const role = getPeranPengguna();
-  const kelasDiizinkan = getKelasYangDiizinkan();
-  const kelasDipilih = document.getElementById('rekap-absen-kelas')?.value || '';
-  const { months } = getPeriodeAbsenTerpilih();
+    const { db } = getFirebaseServices();
+    const role = getPeranPengguna();
+    const kelasDiizinkan = getKelasYangDiizinkan();
+    const kelasDipilih = document.getElementById('rekap-absen-kelas')?.value || '';
+    const { months } = getPeriodeAbsenTerpilih();
 
-  if (
-    (Array.isArray(kelasDiizinkan) && kelasDiizinkan.length === 0) ||
-    (!isAdmin() &&
-      kelasDipilih &&
-      Array.isArray(kelasDiizinkan) &&
-      !kelasDiizinkan.includes(kelasDipilih))
-  ) {
-    cacheRekapAbsen = [];
-    cacheAbsensiFallback = [];
-    menggunakanFallbackAbsensi = false;
-    jumlahDokumenRekapDibaca = 0;
-    renderRekapAbsen();
-    return;
-  }
+    if (
+      (Array.isArray(kelasDiizinkan) && kelasDiizinkan.length === 0) ||
+      (!isAdmin() &&
+        kelasDipilih &&
+        Array.isArray(kelasDiizinkan) &&
+        !kelasDiizinkan.includes(kelasDipilih))
+    ) {
+      cacheRekapAbsen = [];
+      cacheAbsensiFallback = [];
+      menggunakanFallbackAbsensi = false;
+      jumlahDokumenRekapDibaca = 0;
+      renderRekapAbsen();
+      return;
+    }
 
-  const targetKelas = kelasDipilih
-    ? [kelasDipilih]
-    : Array.isArray(kelasDiizinkan)
-    ? Array.from(new Set(kelasDiizinkan.filter(Boolean)))
-    : null;
+    const targetKelas = kelasDipilih
+      ? [kelasDipilih]
+      : Array.isArray(kelasDiizinkan)
+      ? Array.from(new Set(kelasDiizinkan.filter(Boolean)))
+      : null;
 
-  if (!targetKelas && role !== 'admin') {
-    cacheRekapAbsen = [];
-    cacheAbsensiFallback = [];
-    menggunakanFallbackAbsensi = false;
-    jumlahDokumenRekapDibaca = 0;
-    renderRekapAbsen();
-    return;
-  }
+    if (!targetKelas && role !== 'admin') {
+      cacheRekapAbsen = [];
+      cacheAbsensiFallback = [];
+      menggunakanFallbackAbsensi = false;
+      jumlahDokumenRekapDibaca = 0;
+      renderRekapAbsen();
+      return;
+    }
 
-  const filterKey = `${targetKelas ? targetKelas.join(',') : 'ALL'}|${months.join(',')}`;
-  if (!paksaMuatUlang && cacheRekapAbsenPerFilter.has(filterKey)) {
-    const tersimpan = cacheRekapAbsenPerFilter.get(filterKey);
-    cacheRekapAbsen = tersimpan.rekapDocs;
-    cacheAbsensiFallback = tersimpan.fallbackDocs;
-    menggunakanFallbackAbsensi = tersimpan.menggunakanFallback;
-    jumlahDokumenRekapDibaca = tersimpan.jumlahDibaca;
-    renderRekapAbsen();
-    return;
-  }
-
-  cacheRekapAbsen = [];
-  cacheAbsensiFallback = [];
-  menggunakanFallbackAbsensi = false;
-  jumlahDokumenRekapDibaca = 0;
-
-  try {
-    const monthsSet = new Set(months);
-
-    // 1. Baca dari koleksi ringkasan rekapAbsen (satu query per kelas untuk guru/wali_kelas agar aman dari batas 'in' & rules)
-    const rekapMap = new Map();
-    if (targetKelas) {
-      const snaps = await Promise.all(
-        targetKelas.map((k) =>
-          getDocs(query(collection(db, 'rekapAbsen'), where('kelas', '==', k)))
-        )
+    // Muat siswa hanya untuk kelas yang dipilih (atau kelas guru yang sudah di-cache saat login)
+    if (kelasDipilih) {
+      await pastikanSiswaKelas(kelasDipilih, { paksa: paksaMuatUlang, aksi: 'rekap-absen' });
+    } else if (targetKelas && targetKelas.length > 0) {
+      await Promise.all(
+        targetKelas.map((k) => pastikanSiswaKelas(k, { paksa: paksaMuatUlang, aksi: 'rekap-absen' }))
       );
-      snaps.forEach((snap) => {
-        snap.forEach((d) => {
+    }
+
+    const filterKey = `${targetKelas ? targetKelas.join(',') : 'ALL'}|${months.join(',')}`;
+    if (!paksaMuatUlang && cacheRekapAbsenPerFilter.has(filterKey)) {
+      const tersimpan = cacheRekapAbsenPerFilter.get(filterKey);
+      cacheRekapAbsen = tersimpan.rekapDocs;
+      cacheAbsensiFallback = tersimpan.fallbackDocs;
+      menggunakanFallbackAbsensi = tersimpan.menggunakanFallback;
+      jumlahDokumenRekapDibaca = tersimpan.jumlahDibaca;
+      renderRekapAbsen();
+      return;
+    }
+    if (!paksaMuatUlang) {
+      const cachedSession = ambilCache(`rekap_absen:${filterKey}`);
+      if (cachedSession) {
+        cacheRekapAbsenPerFilter.set(filterKey, cachedSession);
+        cacheRekapAbsen = cachedSession.rekapDocs || [];
+        cacheAbsensiFallback = cachedSession.fallbackDocs || [];
+        menggunakanFallbackAbsensi = Boolean(cachedSession.menggunakanFallback);
+        jumlahDokumenRekapDibaca = Number(cachedSession.jumlahDibaca || 0);
+        renderRekapAbsen();
+        return;
+      }
+    }
+
+    cacheRekapAbsen = [];
+    cacheAbsensiFallback = [];
+    menggunakanFallbackAbsensi = false;
+    jumlahDokumenRekapDibaca = 0;
+
+    try {
+      const monthsSet = new Set(months);
+
+      // 1. Baca dari koleksi ringkasan rekapAbsen (diperketat bulan jika 1 bulan)
+      const rekapMap = new Map();
+      if (targetKelas) {
+        const snaps = await Promise.all(
+          targetKelas.map((k) => {
+            const q =
+              months.length === 1
+                ? query(
+                    collection(db, 'rekapAbsen'),
+                    where('kelas', '==', k),
+                    where('bulan', '==', months[0])
+                  )
+                : query(collection(db, 'rekapAbsen'), where('kelas', '==', k));
+            return bacaDocs(q, { aksi: 'rekap-absen', koleksi: 'rekapAbsen' });
+          })
+        );
+        snaps.forEach((snap) => {
+          snap.forEach((d) => {
+            const data = d.data();
+            if (monthsSet.has(data.bulan)) {
+              rekapMap.set(d.id, { id: d.id, ...data });
+            }
+          });
+        });
+      } else if (role === 'admin') {
+        const qRekap =
+          months.length === 1
+            ? query(collection(db, 'rekapAbsen'), where('bulan', '==', months[0]))
+            : query(collection(db, 'rekapAbsen'), where('bulan', 'in', months));
+        const rekapSnap = await bacaDocs(qRekap, { aksi: 'rekap-absen', koleksi: 'rekapAbsen' });
+        rekapSnap.forEach((d) => {
           const data = d.data();
           if (monthsSet.has(data.bulan)) {
             rekapMap.set(d.id, { id: d.id, ...data });
           }
         });
-      });
-    } else if (role === 'admin') {
-      const qRekap =
-        months.length === 1
-          ? query(collection(db, 'rekapAbsen'), where('bulan', '==', months[0]))
-          : query(collection(db, 'rekapAbsen'), where('bulan', 'in', months));
-      const rekapSnap = await getDocs(qRekap);
-      rekapSnap.forEach((d) => {
-        const data = d.data();
-        if (monthsSet.has(data.bulan)) {
-          rekapMap.set(d.id, { id: d.id, ...data });
-        }
-      });
-    }
-    cacheRekapAbsen = Array.from(rekapMap.values());
-    jumlahDokumenRekapDibaca = cacheRekapAbsen.length;
+      }
+      cacheRekapAbsen = Array.from(rekapMap.values());
+      jumlahDokumenRekapDibaca = cacheRekapAbsen.length;
 
-    // 2. Fallback ringan: hanya baca absensi jika ringkasan rekapAbsen periode ini belum ada
-    if (cacheRekapAbsen.length === 0) {
-      const absMap = new Map();
-      if (targetKelas) {
-        const absSnaps = await Promise.all(
-          targetKelas.map((k) =>
-            getDocs(query(collection(db, 'absensi'), where('kelas', '==', k)))
-          )
-        );
-        absSnaps.forEach((snap) => {
-          snap.forEach((d) => {
-            const data = d.data();
-            const ym = String(data.tanggal || '').slice(0, 7);
-            if (monthsSet.has(ym)) {
-              absMap.set(d.id, { id: d.id, ...data });
-            }
-          });
-        });
-      } else if (role === 'admin') {
+      // 2. Fallback ringan berbatas tanggal: hanya dijalankan bila ringkasan rekapAbsen kosong
+      if (cacheRekapAbsen.length === 0) {
         const awalBulan = `${months[0]}-01`;
         const akhirBulan = `${months[months.length - 1]}-31`;
-        const qAbs = query(
-          collection(db, 'absensi'),
-          where('tanggal', '>=', awalBulan),
-          where('tanggal', '<=', akhirBulan)
-        );
-        const absSnap = await getDocs(qAbs);
-        absSnap.forEach((d) => {
-          const data = d.data();
-          const ym = String(data.tanggal || '').slice(0, 7);
-          if (monthsSet.has(ym)) {
-            absMap.set(d.id, { id: d.id, ...data });
+        const absMap = new Map();
+
+        try {
+          if (targetKelas) {
+            const absSnaps = await Promise.all(
+              targetKelas.map((k) =>
+                bacaDocs(
+                  query(
+                    collection(db, 'absensi'),
+                    where('kelas', '==', k),
+                    where('tanggal', '>=', awalBulan),
+                    where('tanggal', '<=', akhirBulan)
+                  ),
+                  { aksi: 'rekap-absen', koleksi: 'absensi' }
+                )
+              )
+            );
+            absSnaps.forEach((snap) => {
+              snap.forEach((d) => {
+                const data = d.data();
+                const ym = String(data.tanggal || '').slice(0, 7);
+                if (monthsSet.has(ym)) {
+                  absMap.set(d.id, { id: d.id, ...data });
+                }
+              });
+            });
+          } else if (role === 'admin') {
+            const qAbs = query(
+              collection(db, 'absensi'),
+              where('tanggal', '>=', awalBulan),
+              where('tanggal', '<=', akhirBulan)
+            );
+            const absSnap = await bacaDocs(qAbs, { aksi: 'rekap-absen', koleksi: 'absensi' });
+            absSnap.forEach((d) => {
+              const data = d.data();
+              const ym = String(data.tanggal || '').slice(0, 7);
+              if (monthsSet.has(ym)) {
+                absMap.set(d.id, { id: d.id, ...data });
+              }
+            });
           }
-        });
+        } catch (idxErr) {
+          if (isIndexRequiredError(idxErr)) {
+            tampilkanError(
+              'Indeks Firestore untuk absensi (kelas + tanggal) belum dibuat. Hubungi Admin untuk membuatnya lewat tautan di Console atau panduan README.'
+            );
+          } else {
+            throw idxErr;
+          }
+        }
+
+        cacheAbsensiFallback = Array.from(absMap.values());
+        if (cacheAbsensiFallback.length > 0) {
+          menggunakanFallbackAbsensi = true;
+        }
       }
 
-      cacheAbsensiFallback = Array.from(absMap.values());
-      if (cacheAbsensiFallback.length > 0) {
-        menggunakanFallbackAbsensi = true;
+      const payload = {
+        rekapDocs: cacheRekapAbsen,
+        fallbackDocs: cacheAbsensiFallback,
+        menggunakanFallback: menggunakanFallbackAbsensi,
+        jumlahDibaca: jumlahDokumenRekapDibaca
+      };
+      cacheRekapAbsenPerFilter.set(filterKey, payload);
+      simpanCache(`rekap_absen:${filterKey}`, payload);
+    } catch (error) {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'rekapAbsen');
+      } catch (wrapped) {
+        tampilkanError(pesanRamahError(wrapped));
       }
     }
 
-    cacheRekapAbsenPerFilter.set(filterKey, {
-      rekapDocs: cacheRekapAbsen,
-      fallbackDocs: cacheAbsensiFallback,
-      menggunakanFallback: menggunakanFallbackAbsensi,
-      jumlahDibaca: jumlahDokumenRekapDibaca
-    });
-  } catch (error) {
-    try {
-      handleFirestoreError(error, OperationType.LIST, 'rekapAbsen');
-    } catch (wrapped) {
-      tampilkanError(pesanRamahError(wrapped));
-    }
-  }
-
-  renderRekapAbsen();
+    renderRekapAbsen();
+  });
 }
 
 function hitungRekapAbsen() {
@@ -376,16 +457,67 @@ function hitungRekapAbsen() {
   const monthsSet = new Set(months);
 
   const semuaSiswa = getDaftarSiswaAktif();
-  const siswaList = kelas ? semuaSiswa.filter((s) => s.kelas === kelas) : semuaSiswa;
+  const siswaTerfilter = kelas ? semuaSiswa.filter((s) => s.kelas === kelas) : semuaSiswa;
+
+  // Gabungkan siswa aktif yang sudah dimuat dengan entri siswa di rekapAbsen agar mode Admin "Semua Kelas" tetap lengkap tanpa membaca koleksi siswa
+  const siswaGabungMap = new Map();
+  siswaTerfilter.forEach((s) => {
+    if (s.nis && s.kelas) {
+      siswaGabungMap.set(`${s.kelas}\u0000${s.nis}`, {
+        nis: s.nis,
+        nama: s.nama,
+        kelas: s.kelas
+      });
+    }
+  });
 
   // Indeks dokumen rekapAbsen per kelas
   const rekapPerKelas = new Map();
   cacheRekapAbsen.forEach((docItem) => {
     if (!monthsSet.has(docItem.bulan)) return;
+    if (kelas && docItem.kelas !== kelas) return;
     if (!rekapPerKelas.has(docItem.kelas)) {
       rekapPerKelas.set(docItem.kelas, []);
     }
-    rekapPerKelas.get(docItem.kelas).push(docItem.ringkasan || {});
+    const ringkasan = docItem.ringkasan || {};
+    rekapPerKelas.get(docItem.kelas).push(ringkasan);
+
+    if (!kelas || siswaTerfilter.length === 0) {
+      Object.entries(ringkasan).forEach(([nis, entry]) => {
+        const key = `${docItem.kelas}\u0000${nis}`;
+        if (!siswaGabungMap.has(key)) {
+          siswaGabungMap.set(key, {
+            nis,
+            nama: entry?.nama || nis,
+            kelas: docItem.kelas
+          });
+        }
+      });
+    }
+  });
+
+  if ((!kelas || siswaTerfilter.length === 0) && cacheAbsensiFallback.length > 0) {
+    cacheAbsensiFallback.forEach((a) => {
+      if (kelas && a.kelas !== kelas) return;
+      const ym = String(a.tanggal || '').slice(0, 7);
+      if (!monthsSet.has(ym)) return;
+      Object.keys(a.records || {}).forEach((nis) => {
+        const key = `${a.kelas}\u0000${nis}`;
+        if (!siswaGabungMap.has(key)) {
+          siswaGabungMap.set(key, {
+            nis,
+            nama: nis,
+            kelas: a.kelas
+          });
+        }
+      });
+    });
+  }
+
+  const siswaList = Array.from(siswaGabungMap.values()).sort((a, b) => {
+    const cmpK = String(a.kelas).localeCompare(String(b.kelas), 'id', { numeric: true });
+    if (cmpK !== 0) return cmpK;
+    return String(a.nama).localeCompare(String(b.nama), 'id');
   });
 
   const rows = siswaList.map((s) => {
@@ -732,125 +864,254 @@ function rataRata(arr) {
   return Math.round((sum / nums.length) * 10) / 10;
 }
 
-async function ambilPetaWaliKelas() {
+function ambilPetaWaliKelas() {
   const peta = new Map();
-  try {
-    if (isAdmin()) {
-      const { db } = getFirebaseServices();
-      const snap = await getDocs(collection(db, 'users'));
-      snap.forEach((d) => {
-        const data = d.data() || {};
-        if (data.aktif === false) return;
-        if (data.role !== 'wali_kelas' && data.role !== 'guru') return;
-        const wk = String(data.waliKelas || '').trim();
-        const nama = String(data.nama || '').trim();
+  if (isAdmin()) {
+    if (isAkunSudahDimuat()) {
+      getDaftarAkunMaster().forEach((u) => {
+        if (u.aktif === false) return;
+        if (u.role !== 'wali_kelas' && u.role !== 'guru') return;
+        const wk = String(u.waliKelas || '').trim();
+        const nama = String(u.nama || '').trim();
         if (wk && nama && !peta.has(wk)) {
           peta.set(wk, nama);
         }
       });
-    } else {
-      const profil = getProfilPengguna();
-      const wk = getKelasPerwalian(profil);
-      const nama = String(profil?.nama || '').trim();
-      if (
-        profil &&
-        profil.aktif !== false &&
-        (profil.role === 'wali_kelas' || profil.role === 'guru') &&
-        wk &&
-        nama
-      ) {
-        peta.set(wk, nama);
-      }
     }
-  } catch {
-    return new Map();
+    getDaftarKelasMaster().forEach((k) => {
+      const namaKelas = String(k?.nama || k?.id || '').trim();
+      const waliNama = String(k?.waliKelas || '').trim();
+      if (namaKelas && waliNama && !peta.has(namaKelas)) {
+        peta.set(namaKelas, waliNama);
+      }
+    });
+  } else {
+    const profil = getProfilPengguna();
+    const wk = getKelasPerwalian(profil);
+    const nama = String(profil?.nama || '').trim();
+    if (
+      profil &&
+      profil.aktif !== false &&
+      (profil.role === 'wali_kelas' || profil.role === 'guru') &&
+      wk &&
+      nama
+    ) {
+      peta.set(wk, nama);
+    }
+    getDaftarKelasMaster().forEach((k) => {
+      const namaKelas = String(k?.nama || k?.id || '').trim();
+      const waliNama = String(k?.waliKelas || '').trim();
+      if (namaKelas && waliNama && !peta.has(namaKelas)) {
+        peta.set(namaKelas, waliNama);
+      }
+    });
   }
   return peta;
 }
 
 async function muatDataRekapNilai(paksaMuatUlang = false) {
-  const perluRefresh = ambilDanResetRefreshRekap('nilai');
-  if (!paksaMuatUlang && !perluRefresh && nilaiRekapSudahDimuat) {
-    sinkronDropdownMapelRekap();
-    renderRekapNilai();
-    return;
-  }
+  return await jalankanDenganAksi('rekap-nilai', async () => {
+    const perluRefresh = ambilDanResetRefreshRekap('nilai');
+    if (perluRefresh) {
+      cacheRekapNilaiPerFilter.clear();
+      hapusCachePrefix('rekap_nilai:');
+    }
 
-  const { db } = getFirebaseServices();
-  const role = getPeranPengguna();
-  const kelasDiizinkan = getKelasYangDiizinkan();
-  const mapelDiizinkan = getMapelYangDiizinkan();
+    const { db } = getFirebaseServices();
+    const role = getPeranPengguna();
+    const kelasDiizinkan = getKelasYangDiizinkan();
+    const mapelDiizinkan = getMapelYangDiizinkan();
+    const kelasDipilih = document.getElementById('rekap-nilai-kelas')?.value || '';
+    const mapelDipilih = document.getElementById('rekap-nilai-mapel')?.value || '';
+    const { tahunAjaran, semester, tahunAwal } = getPeriodeAktif();
 
-  if (Array.isArray(kelasDiizinkan) && kelasDiizinkan.length === 0) {
-    cacheNilai = [];
-    nilaiRekapSudahDimuat = true;
-    sinkronDropdownMapelRekap();
-    renderRekapNilai();
-    return;
-  }
+    if (
+      (Array.isArray(kelasDiizinkan) && kelasDiizinkan.length === 0) ||
+      (!isAdmin() &&
+        kelasDipilih &&
+        Array.isArray(kelasDiizinkan) &&
+        !kelasDiizinkan.includes(kelasDipilih))
+    ) {
+      cacheNilai = [];
+      sinkronDropdownMapelRekap();
+      renderRekapNilai();
+      return;
+    }
 
-  try {
-    cacheNilai = [];
-    if (role === 'admin') {
-      const snap = await getDocs(collection(db, 'nilai'));
-      snap.forEach((d) => cacheNilai.push({ id: d.id, ...d.data() }));
-    } else if (adalahWaliSaja() && kelasDiizinkan.length > 0) {
-      const snap = await getDocs(
-        query(collection(db, 'nilai'), where('kelas', '==', kelasDiizinkan[0]))
-      );
-      snap.forEach((d) => cacheNilai.push({ id: d.id, ...d.data() }));
-    } else if (role === 'guru') {
-      const profil = getProfilPengguna();
-      const waliKelas = getKelasPerwalian(profil);
-      const mapelRules = Array.isArray(profil?.mapelDiampu)
-        ? profil.mapelDiampu
-        : Array.isArray(mapelDiizinkan)
-        ? mapelDiizinkan
-        : [];
-      const kelasUnik = Array.from(new Set((kelasDiizinkan || []).filter(Boolean)));
-      const mapelUnik = Array.from(new Set(mapelRules.filter(Boolean)));
+    // Admin WAJIB memilih kelas terlebih dahulu; jangan pernah membaca seluruh koleksi 'nilai'
+    if (role === 'admin' && !kelasDipilih) {
+      cacheNilai = [];
+      sinkronDropdownMapelRekap();
+      renderRekapNilai();
+      return;
+    }
 
-      if (kelasUnik.length > 0) {
-        const daftarQuery = [];
-        kelasUnik.forEach((kelas) => {
-          if (waliKelas && kelas === waliKelas) {
-            daftarQuery.push(getDocs(query(collection(db, 'nilai'), where('kelas', '==', kelas))));
-          } else {
-            mapelUnik.forEach((mapel) => {
-              daftarQuery.push(
-                getDocs(
-                  query(
-                    collection(db, 'nilai'),
-                    where('kelas', '==', kelas),
-                    where('mapel', '==', mapel)
-                  )
-                )
-              );
-            });
+    const scopeKelas =
+      role === 'admin'
+        ? kelasDipilih
+        : kelasDipilih || '__SEMUA_DIIZINKAN__';
+    const filterKey = `${tahunAjaran}|${semester}|${scopeKelas}|${mapelDipilih}`;
+    const allMapelsKey = `${tahunAjaran}|${semester}|${scopeKelas}|`;
+
+    const ambilDariCacheRekap = (key) => {
+      if (cacheRekapNilaiPerFilter.has(key)) {
+        return cacheRekapNilaiPerFilter.get(key);
+      }
+      const sess = ambilCache(`rekap_nilai:${key}`);
+      if (Array.isArray(sess)) {
+        cacheRekapNilaiPerFilter.set(key, sess);
+        return sess;
+      }
+      return null;
+    };
+
+    if (!paksaMuatUlang) {
+      const cached = ambilDariCacheRekap(filterKey);
+      if (cached) {
+        cacheNilai = cached;
+        if (kelasDipilih) {
+          await pastikanSiswaKelas(kelasDipilih, { aksi: 'rekap-nilai' });
+        }
+        sinkronDropdownMapelRekap();
+        renderRekapNilai();
+        return;
+      }
+      if (mapelDipilih) {
+        const cachedAllMapel = ambilDariCacheRekap(allMapelsKey);
+        if (cachedAllMapel) {
+          cacheNilai = cachedAllMapel;
+          if (kelasDipilih) {
+            await pastikanSiswaKelas(kelasDipilih, { aksi: 'rekap-nilai' });
           }
-        });
-
-        if (daftarQuery.length > 0) {
-          const snaps = await Promise.all(daftarQuery);
-          const nilaiMap = new Map();
-          snaps.forEach((snap) => {
-            snap.forEach((d) => nilaiMap.set(d.id, { id: d.id, ...d.data() }));
-          });
-          cacheNilai = Array.from(nilaiMap.values());
+          sinkronDropdownMapelRekap();
+          renderRekapNilai();
+          return;
         }
       }
     }
-    nilaiRekapSudahDimuat = true;
-    sinkronDropdownMapelRekap();
-  } catch (error) {
-    try {
-      handleFirestoreError(error, OperationType.LIST, 'nilai');
-    } catch (wrapped) {
-      tampilkanError(pesanRamahError(wrapped));
-    }
-  }
 
-  renderRekapNilai();
+    try {
+      cacheNilai = [];
+      const sertakanTahunAjaran = Boolean(tahunAjaran && tahunAjaran !== tahunAwal);
+
+      if (role === 'admin') {
+        await pastikanSiswaKelas(kelasDipilih, { paksa: paksaMuatUlang, aksi: 'rekap-nilai' });
+        const constraints = [
+          where('kelas', '==', kelasDipilih),
+          where('semester', '==', semester)
+        ];
+        if (sertakanTahunAjaran) {
+          constraints.push(where('tahunAjaran', '==', tahunAjaran));
+        }
+        if (mapelDipilih) {
+          constraints.push(where('mapel', '==', mapelDipilih));
+        }
+        const snap = await bacaDocs(query(collection(db, 'nilai'), ...constraints), {
+          aksi: 'rekap-nilai',
+          koleksi: 'nilai'
+        });
+        snap.forEach((d) => cacheNilai.push({ id: d.id, ...d.data() }));
+      } else if (adalahWaliSaja() && kelasDiizinkan.length > 0) {
+        const kelasTarget = kelasDipilih || kelasDiizinkan[0];
+        await pastikanSiswaKelas(kelasTarget, { paksa: paksaMuatUlang, aksi: 'rekap-nilai' });
+        const constraints = [
+          where('kelas', '==', kelasTarget),
+          where('semester', '==', semester)
+        ];
+        if (sertakanTahunAjaran) {
+          constraints.push(where('tahunAjaran', '==', tahunAjaran));
+        }
+        if (mapelDipilih) {
+          constraints.push(where('mapel', '==', mapelDipilih));
+        }
+        const snap = await bacaDocs(query(collection(db, 'nilai'), ...constraints), {
+          aksi: 'rekap-nilai',
+          koleksi: 'nilai'
+        });
+        snap.forEach((d) => cacheNilai.push({ id: d.id, ...d.data() }));
+      } else if (role === 'guru') {
+        const profil = getProfilPengguna();
+        const waliKelas = getKelasPerwalian(profil);
+        const mapelRules = Array.isArray(profil?.mapelDiampu)
+          ? profil.mapelDiampu
+          : Array.isArray(mapelDiizinkan)
+          ? mapelDiizinkan
+          : [];
+        const kelasUnik = kelasDipilih
+          ? [kelasDipilih]
+          : Array.from(new Set((kelasDiizinkan || []).filter(Boolean)));
+        const mapelUnik = Array.from(new Set(mapelRules.filter(Boolean)));
+
+        if (kelasUnik.length > 0) {
+          await Promise.all(
+            kelasUnik.map((k) => pastikanSiswaKelas(k, { paksa: paksaMuatUlang, aksi: 'rekap-nilai' }))
+          );
+
+          const daftarQuery = [];
+          kelasUnik.forEach((kelas) => {
+            if (waliKelas && kelas === waliKelas) {
+              const constraints = [
+                where('kelas', '==', kelas),
+                where('semester', '==', semester)
+              ];
+              if (sertakanTahunAjaran) {
+                constraints.push(where('tahunAjaran', '==', tahunAjaran));
+              }
+              if (mapelDipilih) {
+                constraints.push(where('mapel', '==', mapelDipilih));
+              }
+              daftarQuery.push(
+                bacaDocs(query(collection(db, 'nilai'), ...constraints), {
+                  aksi: 'rekap-nilai',
+                  koleksi: 'nilai'
+                })
+              );
+            } else {
+              const mapelTarget =
+                mapelDipilih && mapelUnik.includes(mapelDipilih) ? [mapelDipilih] : mapelUnik;
+              mapelTarget.forEach((mapel) => {
+                const constraints = [
+                  where('kelas', '==', kelas),
+                  where('mapel', '==', mapel),
+                  where('semester', '==', semester)
+                ];
+                if (sertakanTahunAjaran) {
+                  constraints.push(where('tahunAjaran', '==', tahunAjaran));
+                }
+                daftarQuery.push(
+                  bacaDocs(query(collection(db, 'nilai'), ...constraints), {
+                    aksi: 'rekap-nilai',
+                    koleksi: 'nilai'
+                  })
+                );
+              });
+            }
+          });
+
+          if (daftarQuery.length > 0) {
+            const snaps = await Promise.all(daftarQuery);
+            const nilaiMap = new Map();
+            snaps.forEach((snap) => {
+              snap.forEach((d) => nilaiMap.set(d.id, { id: d.id, ...d.data() }));
+            });
+            cacheNilai = Array.from(nilaiMap.values());
+          }
+        }
+      }
+
+      cacheRekapNilaiPerFilter.set(filterKey, cacheNilai);
+      simpanCache(`rekap_nilai:${filterKey}`, cacheNilai);
+      sinkronDropdownMapelRekap();
+    } catch (error) {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'nilai');
+      } catch (wrapped) {
+        tampilkanError(pesanRamahError(wrapped));
+      }
+    }
+
+    renderRekapNilai();
+  });
 }
 
 function hitungRekapNilai() {
@@ -1000,6 +1261,25 @@ function renderRekapNilai() {
   const kelas = document.getElementById('rekap-nilai-kelas')?.value || '';
   const mapel = document.getElementById('rekap-nilai-mapel')?.value || '';
   const { tahunAjaran, semester } = getPeriodeAktif();
+
+  if (isAdmin() && !kelas) {
+    if (statsEl) statsEl.innerHTML = '';
+    if (kkmBanner) {
+      kkmBanner.hidden = true;
+      kkmBanner.innerHTML = '';
+    }
+    if (printHeaderEl) printHeaderEl.innerHTML = '';
+    container.innerHTML = `
+      <div class="empty-state">
+        <h2 class="empty-title">Pilih Kelas untuk Menampilkan Rekap Nilai</h2>
+        <p class="empty-desc">
+          Silakan pilih kelas pada kotak di atas untuk memuat dan menampilkan rekap nilai siswa.
+          Untuk mengunduh semua kelas sekaligus ke Excel, gunakan tombol <strong>Unduh Rekap Nilai Semua Kelas</strong>.
+        </p>
+      </div>
+    `;
+    return;
+  }
 
   const { rows, kkm, stats } = hitungRekapNilai();
 
@@ -1247,12 +1527,12 @@ export function initHalamanRekap() {
   document.getElementById('rekap-absen-tahun')?.addEventListener('change', () => muatDataRekapAbsen());
 
   // Filter Rekap Nilai
-  document.getElementById('rekap-nilai-kelas')?.addEventListener('change', () => {
+  document.getElementById('rekap-nilai-kelas')?.addEventListener('change', async () => {
     sinkronDropdownMapelRekap();
-    renderRekapNilai();
+    await muatDataRekapNilai();
   });
-  document.getElementById('rekap-nilai-mapel')?.addEventListener('change', renderRekapNilai);
-  document.getElementById('rekap-nilai-semester')?.addEventListener('change', renderRekapNilai);
+  document.getElementById('rekap-nilai-mapel')?.addEventListener('change', () => muatDataRekapNilai());
+  document.getElementById('rekap-nilai-semester')?.addEventListener('change', () => muatDataRekapNilai());
   document.getElementById('rekap-nilai-urut')?.addEventListener('change', renderRekapNilai);
   document.getElementById('rekap-nilai-kkm')?.addEventListener('input', () => {
     const val = getNilaiKkmSaatIni();
@@ -1303,136 +1583,145 @@ export function initHalamanRekap() {
   });
 
   // Unduh Excel Rekap Nilai (1 sheet per kelas, kolom mapel berisi nilai akhir)
-  document.getElementById('btn-export-rekap-nilai')?.addEventListener('click', async () => {
-    const btn = document.getElementById('btn-export-rekap-nilai');
-    const labelAwal = btn ? btn.textContent : 'Unduh Excel';
+  document.getElementById('btn-export-rekap-nilai')?.addEventListener('click', () => {
+    jalankanDenganAksi('ekspor', async () => {
+      const btn = document.getElementById('btn-export-rekap-nilai');
+      const labelAwal = btn ? btn.textContent : 'Unduh Excel';
 
-    try {
-      const { rows, kkm } = hitungRekapNilai();
-      if (!rows.length) {
-        tampilkanError('Belum ada data siswa untuk diunduh ke Excel.');
-        return;
-      }
-
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = 'Menyusun Excel...';
-      }
-
-      const kelas = document.getElementById('rekap-nilai-kelas')?.value || '';
-      const mapel = document.getElementById('rekap-nilai-mapel')?.value || '';
-      const { tahunAjaran, semester, tahunAwal } = getPeriodeAktif();
-
-      let mapelList = [];
-      if (mapel) {
-        mapelList = [mapel];
-      } else {
-        const mapelSet = new Set();
-        getDaftarMapelMaster().forEach((m) => {
-          const nama = String(m?.nama || '').trim();
-          if (nama) mapelSet.add(nama);
-        });
-        cacheNilai.forEach((n) => {
-          const effTahun = n.tahunAjaran || tahunAwal;
-          const namaMapel = String(n.mapel || '').trim();
-          if (effTahun === tahunAjaran && n.semester === semester && namaMapel) {
-            mapelSet.add(namaMapel);
-          }
-        });
-
-        const mapelDiizinkan = getMapelYangDiizinkan();
-        if (mapelDiizinkan !== null) {
-          const allowedSet = new Set(mapelDiizinkan.filter(Boolean));
-          mapelList = Array.from(mapelSet).filter((m) => allowedSet.has(m));
-        } else {
-          mapelList = Array.from(mapelSet);
+      try {
+        const kelas = document.getElementById('rekap-nilai-kelas')?.value || '';
+        if (isAdmin() && !kelas) {
+          tampilkanError(
+            'Pilih kelas terlebih dahulu untuk Unduh Excel, atau tekan tombol Unduh Rekap Nilai Semua Kelas.'
+          );
+          return;
         }
-        mapelList.sort((a, b) => a.localeCompare(b, 'id'));
-      }
 
-      const semuaSiswaAktif = getDaftarSiswaAktif();
-      const siswaTerfilter = kelas
-        ? semuaSiswaAktif.filter((s) => s.kelas === kelas)
-        : semuaSiswaAktif;
+        const { rows, kkm } = hitungRekapNilai();
+        if (!rows.length) {
+          tampilkanError('Belum ada data siswa untuk diunduh ke Excel.');
+          return;
+        }
 
-      const siswaPerKelas = new Map();
-      siswaTerfilter.forEach((s) => {
-        if (!s.kelas) return;
-        if (!siswaPerKelas.has(s.kelas)) siswaPerKelas.set(s.kelas, []);
-        siswaPerKelas.get(s.kelas).push({ nis: s.nis, nama: s.nama });
-      });
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = 'Menyusun Excel...';
+        }
 
-      const kelasUrut = Array.from(siswaPerKelas.keys()).sort((a, b) =>
-        String(a).localeCompare(String(b), 'id', { numeric: true })
-      );
+        const mapel = document.getElementById('rekap-nilai-mapel')?.value || '';
+        const { tahunAjaran, semester, tahunAwal } = getPeriodeAktif();
 
-      if (!kelasUrut.length) {
-        tampilkanError('Belum ada data siswa untuk diunduh ke Excel.');
-        return;
-      }
+        let mapelList = [];
+        if (mapel) {
+          mapelList = [mapel];
+        } else {
+          const mapelSet = new Set();
+          getDaftarMapelMaster().forEach((m) => {
+            const nama = String(m?.nama || '').trim();
+            if (nama) mapelSet.add(nama);
+          });
+          cacheNilai.forEach((n) => {
+            const effTahun = n.tahunAjaran || tahunAwal;
+            const namaMapel = String(n.mapel || '').trim();
+            if (effTahun === tahunAjaran && n.semester === semester && namaMapel) {
+              mapelSet.add(namaMapel);
+            }
+          });
 
-      const petaWaliKelas = await ambilPetaWaliKelas();
-      const mapelListSet = new Set(mapelList);
+          const mapelDiizinkan = getMapelYangDiizinkan();
+          if (mapelDiizinkan !== null) {
+            const allowedSet = new Set(mapelDiizinkan.filter(Boolean));
+            mapelList = Array.from(mapelSet).filter((m) => allowedSet.has(m));
+          } else {
+            mapelList = Array.from(mapelSet);
+          }
+          mapelList.sort((a, b) => a.localeCompare(b, 'id'));
+        }
 
-      const classSheets = kelasUrut.map((namaKelas) => {
-        const siswaList = [...(siswaPerKelas.get(namaKelas) || [])].sort((a, b) =>
-          String(a.nama || '').localeCompare(String(b.nama || ''), 'id')
+        const semuaSiswaAktif = getDaftarSiswaAktif();
+        const siswaTerfilter = kelas
+          ? semuaSiswaAktif.filter((s) => s.kelas === kelas)
+          : semuaSiswaAktif;
+
+        const siswaPerKelas = new Map();
+        siswaTerfilter.forEach((s) => {
+          if (!s.kelas) return;
+          if (!siswaPerKelas.has(s.kelas)) siswaPerKelas.set(s.kelas, []);
+          siswaPerKelas.get(s.kelas).push({ nis: s.nis, nama: s.nama });
+        });
+
+        const kelasUrut = Array.from(siswaPerKelas.keys()).sort((a, b) =>
+          String(a).localeCompare(String(b), 'id', { numeric: true })
         );
 
-        const bucketNilai = new Map();
-        cacheNilai.forEach((n) => {
-          const effTahun = n.tahunAjaran || tahunAwal;
-          if (
-            n.kelas === namaKelas &&
-            effTahun === tahunAjaran &&
-            n.semester === semester &&
-            n.nis &&
-            n.mapel &&
-            mapelListSet.has(n.mapel)
-          ) {
-            const key = `${n.nis}\u0000${n.mapel}`;
-            if (!bucketNilai.has(key)) bucketNilai.set(key, []);
-            bucketNilai.get(key).push(n.akhir);
-          }
+        if (!kelasUrut.length) {
+          tampilkanError('Belum ada data siswa untuk diunduh ke Excel.');
+          return;
+        }
+
+        const petaWaliKelas = ambilPetaWaliKelas();
+        const mapelListSet = new Set(mapelList);
+
+        const classSheets = kelasUrut.map((namaKelas) => {
+          const siswaList = [...(siswaPerKelas.get(namaKelas) || [])].sort((a, b) =>
+            String(a.nama || '').localeCompare(String(b.nama || ''), 'id')
+          );
+
+          const bucketNilai = new Map();
+          cacheNilai.forEach((n) => {
+            const effTahun = n.tahunAjaran || tahunAwal;
+            if (
+              n.kelas === namaKelas &&
+              effTahun === tahunAjaran &&
+              n.semester === semester &&
+              n.nis &&
+              n.mapel &&
+              mapelListSet.has(n.mapel)
+            ) {
+              const key = `${n.nis}\u0000${n.mapel}`;
+              if (!bucketNilai.has(key)) bucketNilai.set(key, []);
+              bucketNilai.get(key).push(n.akhir);
+            }
+          });
+
+          const nilaiMap = new Map();
+          bucketNilai.forEach((arr, key) => {
+            const avg = rataRata(arr);
+            if (avg !== null) {
+              nilaiMap.set(key, avg);
+            }
+          });
+
+          return {
+            kelas: namaKelas,
+            waliKelas: petaWaliKelas.get(namaKelas) || '',
+            siswaList,
+            nilaiMap
+          };
         });
 
-        const nilaiMap = new Map();
-        bucketNilai.forEach((arr, key) => {
-          const avg = rataRata(arr);
-          if (avg !== null) {
-            nilaiMap.set(key, avg);
-          }
+        const fileName = exportRekapNilaiPerKelasExcel({
+          kelasRaw: kelas,
+          kelasLabel: kelas ? `Kelas ${kelas}` : 'Semua Kelas',
+          mapelRaw: mapel,
+          mapelLabel: mapel || 'Semua Mata Pelajaran',
+          tahunAjaran,
+          semester,
+          kkm,
+          mapelList,
+          classSheets,
+          tanggalCetakLabel: formatTanggalIndonesia(tanggalHariIni())
         });
-
-        return {
-          kelas: namaKelas,
-          waliKelas: petaWaliKelas.get(namaKelas) || '',
-          siswaList,
-          nilaiMap
-        };
-      });
-
-      const fileName = exportRekapNilaiPerKelasExcel({
-        kelasRaw: kelas,
-        kelasLabel: kelas ? `Kelas ${kelas}` : 'Semua Kelas',
-        mapelRaw: mapel,
-        mapelLabel: mapel || 'Semua Mata Pelajaran',
-        tahunAjaran,
-        semester,
-        kkm,
-        mapelList,
-        classSheets,
-        tanggalCetakLabel: formatTanggalIndonesia(tanggalHariIni())
-      });
-      tampilkanSukses(`File Excel "${fileName}" berhasil diunduh.`);
-    } catch (err) {
-      tampilkanError(pesanRamahError(err));
-    } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = labelAwal;
+        tampilkanSukses(`File Excel "${fileName}" berhasil diunduh.`);
+      } catch (err) {
+        tampilkanError(pesanRamahError(err));
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = labelAwal;
+        }
       }
-    }
+    });
   });
 
   // Unduh Rekap Nilai Semua Kelas (Khusus Admin)
@@ -1473,28 +1762,30 @@ async function bukaModalRekapNilaiSemuaKelas() {
   if (periodeAktif.tahunAjaran) tahunSet.add(periodeAktif.tahunAjaran);
   if (periodeAktif.tahunAwal) tahunSet.add(periodeAktif.tahunAwal);
 
-  let semuaNilaiServer = [];
-  let semuaMapelServer = [];
-  let semuaSiswaServer = [];
-  let semuaKelasServer = [];
+  // Tambahkan rentang tahun antara tahunAwal hingga tahunAjaran tanpa membaca koleksi besar
+  const matchAwal = String(periodeAktif.tahunAwal || '').match(/^(\d{4})-(\d{4})$/);
+  const matchAktif = String(periodeAktif.tahunAjaran || '').match(/^(\d{4})-(\d{4})$/);
+  if (matchAwal && matchAktif) {
+    const startYear = Number(matchAwal[1]);
+    const endYear = Number(matchAktif[1]);
+    for (let y = startYear; y <= endYear && y - startYear <= 15; y += 1) {
+      tahunSet.add(`${y}-${y + 1}`);
+    }
+  }
 
+  // Ambil daftar tahun tambahan dari cache riwayatPeriode (atau muat riwayatPeriode saja bila belum di-cache)
   try {
-    const [arsipSnap, riwayatSnap, nilaiSnap, mapelSnap, siswaSnap, kelasSnap] = await Promise.all([
-      getDocs(collection(db, 'arsipKelas')),
-      getDocs(collection(db, 'riwayatPeriode')),
-      getDocs(collection(db, 'nilai')),
-      getDocs(collection(db, 'mapel')),
-      getDocs(collection(db, 'siswa')),
-      getDocs(collection(db, 'kelas'))
-    ]);
-
-    arsipSnap.forEach((d) => {
-      const ta = String(d.data()?.tahunAjaran || '').trim();
-      if (/^\d{4}-\d{4}$/.test(ta)) tahunSet.add(ta);
-    });
-
-    riwayatSnap.forEach((d) => {
-      const data = d.data() || {};
+    let riwayatList = ambilCache('riwayatPeriode');
+    if (!Array.isArray(riwayatList)) {
+      const snap = await bacaDocs(collection(db, 'riwayatPeriode'), {
+        aksi: 'ekspor',
+        koleksi: 'riwayatPeriode'
+      });
+      riwayatList = [];
+      snap.forEach((d) => riwayatList.push({ id: d.id, ...(d.data() || {}) }));
+      simpanCache('riwayatPeriode', riwayatList);
+    }
+    riwayatList.forEach((data) => {
       if (/^\d{4}-\d{4}$/.test(String(data.dariTahunAjaran || ''))) {
         tahunSet.add(data.dariTahunAjaran);
       }
@@ -1502,49 +1793,13 @@ async function bukaModalRekapNilaiSemuaKelas() {
         tahunSet.add(data.keTahunAjaran);
       }
     });
-
-    nilaiSnap.forEach((d) => {
-      const data = { id: d.id, ...d.data() };
-      semuaNilaiServer.push(data);
-      const effTa = String(data.tahunAjaran || periodeAktif.tahunAwal || '').trim();
-      if (/^\d{4}-\d{4}$/.test(effTa)) tahunSet.add(effTa);
-    });
-
-    mapelSnap.forEach((d) => {
-      const nama = String(d.data()?.nama || '').trim();
-      if (nama) semuaMapelServer.push(nama);
-    });
-
-    siswaSnap.forEach((d) => {
-      const data = d.data() || {};
-      semuaSiswaServer.push({
-        nis: d.id,
-        nama: data.nama || d.id,
-        kelas: data.kelas || '',
-        status: data.status === 'lulus' ? 'lulus' : 'aktif'
-      });
-    });
-
-    kelasSnap.forEach((d) => {
-      const namaKelas = String(d.data()?.nama || d.id || '').trim();
-      if (namaKelas) semuaKelasServer.push(namaKelas);
-    });
-  } catch (error) {
+  } catch {
+    // Tetap lanjut memakai tahunSet dari periodeAktif
+  } finally {
     if (triggerBtn) {
       triggerBtn.disabled = false;
       triggerBtn.textContent = labelAwal;
     }
-    try {
-      handleFirestoreError(error, OperationType.LIST, 'nilai/arsipKelas');
-    } catch (wrapped) {
-      tampilkanError(pesanRamahError(wrapped));
-    }
-    return;
-  }
-
-  if (triggerBtn) {
-    triggerBtn.disabled = false;
-    triggerBtn.textContent = labelAwal;
   }
 
   const daftarTahun = Array.from(tahunSet).sort((a, b) => b.localeCompare(a, 'id'));
@@ -1600,7 +1855,7 @@ async function bukaModalRekapNilaiSemuaKelas() {
     const ta = taSelect?.value || '';
     if (ta === periodeAktif.tahunAjaran) {
       infoEl.textContent =
-        'Menggunakan daftar siswa aktif dan kelas pada tahun ajaran berjalan.';
+        'Hanya membaca data semester terpilih pada tahun ajaran berjalan.';
     } else {
       infoEl.textContent =
         'Menggunakan arsip daftar siswa per kelas dari periode lama yang dipilih.';
@@ -1614,145 +1869,200 @@ async function bukaModalRekapNilaiSemuaKelas() {
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const tahunAjaran = taSelect?.value || periodeAktif.tahunAjaran;
-    const semester = smtSelect?.value === 'Genap' ? 'Genap' : 'Ganjil';
-    const submitBtn = form.querySelector('#btn-submit-rekap-semua');
-    if (submitBtn) {
-      submitBtn.disabled = true;
-      submitBtn.textContent = 'Menyusun Excel...';
-    }
+    await jalankanDenganAksi('ekspor', async () => {
+      const tahunAjaran = taSelect?.value || periodeAktif.tahunAjaran;
+      const semester = smtSelect?.value === 'Genap' ? 'Genap' : 'Ganjil';
+      const adalahTahunAktif = tahunAjaran === periodeAktif.tahunAjaran;
+      const sertakanTahunAjaran = Boolean(tahunAjaran && tahunAjaran !== periodeAktif.tahunAwal);
+      const submitBtn = form.querySelector('#btn-submit-rekap-semua');
 
-    try {
-      const nilaiPeriode = semuaNilaiServer.filter((n) => {
-        const effTa = n.tahunAjaran || periodeAktif.tahunAwal;
-        return effTa === tahunAjaran && n.semester === semester;
-      });
-
-      const mapelSet = new Set(semuaMapelServer);
-      nilaiPeriode.forEach((n) => {
-        if (n.mapel) mapelSet.add(String(n.mapel).trim());
-      });
-      if (mapelSet.size === 0) {
-        getDaftarMapelMaster().forEach((m) => {
-          if (m.nama) mapelSet.add(m.nama);
-        });
-      }
-      const mapelList = Array.from(mapelSet)
-        .filter(Boolean)
-        .sort((a, b) => a.localeCompare(b, 'id'));
-
-      if (mapelList.length === 0) {
-        tampilkanError('Belum ada daftar mata pelajaran untuk disusun ke rekap Excel.');
-        return;
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Menghitung data...';
       }
 
-      const siswaNamaMap = new Map(semuaSiswaServer.map((s) => [s.nis, s.nama]));
-      const rosterPerKelas = new Map(); // kelas -> Map<nis, { nis, nama }>
-
-      const tambahSiswaKeRoster = (kelas, nis, nama) => {
-        if (!kelas || !nis) return;
-        if (!rosterPerKelas.has(kelas)) rosterPerKelas.set(kelas, new Map());
-        const m = rosterPerKelas.get(kelas);
-        if (!m.has(nis)) {
-          m.set(nis, { nis, nama: nama || siswaNamaMap.get(nis) || nis });
+      try {
+        const nilaiConstraints = [where('semester', '==', semester)];
+        if (sertakanTahunAjaran) {
+          nilaiConstraints.push(where('tahunAjaran', '==', tahunAjaran));
         }
-      };
+        const qNilai = query(collection(db, 'nilai'), ...nilaiConstraints);
 
-      if (tahunAjaran === periodeAktif.tahunAjaran) {
-        semuaKelasServer.forEach((k) => {
-          if (!rosterPerKelas.has(k)) rosterPerKelas.set(k, new Map());
+        let estimasiTotal = 0;
+        try {
+          const estNilai = await hitungDokumen(qNilai, { aksi: 'ekspor', koleksi: 'nilai' });
+          let estRoster = 0;
+          if (adalahTahunAktif) {
+            if (!Array.isArray(ambilCache('siswa_all'))) {
+              estRoster = await hitungDokumen(collection(db, 'siswa'), {
+                aksi: 'ekspor',
+                koleksi: 'siswa'
+              });
+            }
+          } else {
+            estRoster = await hitungDokumen(
+              query(collection(db, 'arsipKelas'), where('tahunAjaran', '==', tahunAjaran)),
+              { aksi: 'ekspor', koleksi: 'arsipKelas' }
+            );
+          }
+          estimasiTotal = estNilai + estRoster;
+        } catch {
+          estimasiTotal = 0;
+        }
+
+        const yakin = await konfirmasiAksi({
+          title: `Unduh Rekap TA ${tahunAjaran} (${semester})?`,
+          message:
+            estimasiTotal > 0
+              ? `Perkiraan pembacaan: ${estimasiTotal} dokumen. Jalankan hanya bila perlu.`
+              : 'Sistem akan membaca data nilai periode terpilih untuk menyusun file Excel.',
+          confirmLabel: 'Ya, Unduh Excel'
         });
-        semuaSiswaServer.forEach((s) => {
-          if (s.status === 'lulus') return;
-          tambahSiswaKeRoster(s.kelas, s.nis, s.nama);
+        if (!yakin) {
+          return;
+        }
+
+        if (submitBtn) {
+          submitBtn.textContent = 'Menyusun Excel...';
+        }
+
+        const nilaiSnap = await bacaDocs(qNilai, { aksi: 'ekspor', koleksi: 'nilai' });
+        const nilaiPeriode = [];
+        nilaiSnap.forEach((d) => {
+          const data = { id: d.id, ...d.data() };
+          const effTa = data.tahunAjaran || periodeAktif.tahunAwal;
+          if (effTa === tahunAjaran && data.semester === semester) {
+            nilaiPeriode.push(data);
+          }
         });
-      } else {
-        const arsipPeriodeSnap = await getDocs(
-          query(collection(db, 'arsipKelas'), where('tahunAjaran', '==', tahunAjaran))
-        );
-        if (!arsipPeriodeSnap.empty) {
-          arsipPeriodeSnap.forEach((d) => {
-            const data = d.data() || {};
-            const kelas = String(data.kelas || '').trim();
-            if (!kelas) return;
-            if (!rosterPerKelas.has(kelas)) rosterPerKelas.set(kelas, new Map());
-            const daftar = Array.isArray(data.siswa) ? data.siswa : [];
-            daftar.forEach((item) => {
-              tambahSiswaKeRoster(kelas, item?.nis, item?.nama);
-            });
+
+        const mapelSet = new Set();
+        getDaftarMapelMaster().forEach((m) => {
+          if (m?.nama) mapelSet.add(String(m.nama).trim());
+        });
+        nilaiPeriode.forEach((n) => {
+          if (n.mapel) mapelSet.add(String(n.mapel).trim());
+        });
+        const mapelList = Array.from(mapelSet)
+          .filter(Boolean)
+          .sort((a, b) => a.localeCompare(b, 'id'));
+
+        if (mapelList.length === 0) {
+          tampilkanError('Belum ada daftar mata pelajaran untuk disusun ke rekap Excel.');
+          return;
+        }
+
+        const rosterPerKelas = new Map(); // kelas -> Map<nis, { nis, nama }>
+        const tambahSiswaKeRoster = (kelas, nis, nama) => {
+          if (!kelas || !nis) return;
+          if (!rosterPerKelas.has(kelas)) rosterPerKelas.set(kelas, new Map());
+          const m = rosterPerKelas.get(kelas);
+          if (!m.has(nis)) {
+            m.set(nis, { nis, nama: nama || nis });
+          }
+        };
+
+        if (adalahTahunAktif) {
+          getDaftarKelasMaster().forEach((k) => {
+            const namaKelas = String(k?.nama || k?.id || '').trim();
+            if (namaKelas && !rosterPerKelas.has(namaKelas)) {
+              rosterPerKelas.set(namaKelas, new Map());
+            }
+          });
+          const siswaAktif = (await pastikanSemuaSiswaAdmin()) || getDaftarSiswaAktif();
+          siswaAktif.forEach((s) => {
+            if (s.status === 'lulus') return;
+            tambahSiswaKeRoster(s.kelas, s.nis, s.nama);
           });
         } else {
-          // Fallback hanya bila arsipKelas belum pernah tersimpan untuk periode lama
+          const arsipPeriodeSnap = await bacaDocs(
+            query(collection(db, 'arsipKelas'), where('tahunAjaran', '==', tahunAjaran)),
+            { aksi: 'ekspor', koleksi: 'arsipKelas' }
+          );
+          if (!arsipPeriodeSnap.empty) {
+            arsipPeriodeSnap.forEach((d) => {
+              const data = d.data() || {};
+              const kelas = String(data.kelas || '').trim();
+              if (!kelas) return;
+              if (!rosterPerKelas.has(kelas)) rosterPerKelas.set(kelas, new Map());
+              const daftar = Array.isArray(data.siswa) ? data.siswa : [];
+              daftar.forEach((item) => {
+                tambahSiswaKeRoster(kelas, item?.nis, item?.nama);
+              });
+            });
+          } else {
+            // Fallback bila arsipKelas belum pernah tersimpan untuk periode lama
+            nilaiPeriode.forEach((n) => {
+              tambahSiswaKeRoster(n.kelas, n.nis, n.nis);
+            });
+          }
+        }
+
+        const kelasUrut = Array.from(rosterPerKelas.keys())
+          .filter(Boolean)
+          .sort((a, b) => a.localeCompare(b, 'id', { numeric: true }));
+
+        if (kelasUrut.length === 0) {
+          tampilkanError(
+            `Belum ada data kelas atau arsip siswa untuk TA ${tahunAjaran} Semester ${semester}.`
+          );
+          return;
+        }
+
+        const petaWaliKelas = ambilPetaWaliKelas();
+
+        const classSheets = kelasUrut.map((kelas) => {
+          const siswaList = Array.from(rosterPerKelas.get(kelas).values()).sort((a, b) =>
+            String(a.nama || '').localeCompare(String(b.nama || ''), 'id')
+          );
+          const bucketNilai = new Map();
           nilaiPeriode.forEach((n) => {
-            tambahSiswaKeRoster(n.kelas, n.nis, siswaNamaMap.get(n.nis) || n.nis);
+            if (n.kelas === kelas && n.nis && n.mapel) {
+              const key = `${n.nis}\u0000${n.mapel}`;
+              if (!bucketNilai.has(key)) bucketNilai.set(key, []);
+              bucketNilai.get(key).push(n.akhir);
+            }
           });
+          const nilaiMap = new Map();
+          bucketNilai.forEach((arr, key) => {
+            const avg = rataRata(arr);
+            if (avg !== null) {
+              nilaiMap.set(key, avg);
+            }
+          });
+          return {
+            kelas,
+            waliKelas: petaWaliKelas.get(kelas) || '',
+            siswaList,
+            nilaiMap
+          };
+        });
+
+        const fileName = exportRekapNilaiPerKelasExcel({
+          tahunAjaran,
+          semester,
+          kkm: getNilaiKkmSaatIni(),
+          mapelList,
+          classSheets,
+          tanggalCetakLabel: formatTanggalIndonesia(tanggalHariIni()),
+          semuaKelasAdmin: true
+        });
+
+        tutupModal();
+        tampilkanSukses(`Rekap nilai semua kelas berhasil diunduh: "${fileName}".`);
+      } catch (error) {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'arsipKelas/nilai');
+        } catch (wrapped) {
+          tampilkanError(pesanRamahError(wrapped));
+        }
+      } finally {
+        if (submitBtn && submitBtn.isConnected) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Unduh File Excel';
         }
       }
-
-      const kelasUrut = Array.from(rosterPerKelas.keys())
-        .filter(Boolean)
-        .sort((a, b) => a.localeCompare(b, 'id', { numeric: true }));
-
-      if (kelasUrut.length === 0) {
-        tampilkanError(
-          `Belum ada data kelas atau arsip siswa untuk TA ${tahunAjaran} Semester ${semester}.`
-        );
-        return;
-      }
-
-      const petaWaliKelas = await ambilPetaWaliKelas();
-
-      const classSheets = kelasUrut.map((kelas) => {
-        const siswaList = Array.from(rosterPerKelas.get(kelas).values()).sort((a, b) =>
-          String(a.nama || '').localeCompare(String(b.nama || ''), 'id')
-        );
-        const bucketNilai = new Map();
-        nilaiPeriode.forEach((n) => {
-          if (n.kelas === kelas && n.nis && n.mapel) {
-            const key = `${n.nis}\u0000${n.mapel}`;
-            if (!bucketNilai.has(key)) bucketNilai.set(key, []);
-            bucketNilai.get(key).push(n.akhir);
-          }
-        });
-        const nilaiMap = new Map();
-        bucketNilai.forEach((arr, key) => {
-          const avg = rataRata(arr);
-          if (avg !== null) {
-            nilaiMap.set(key, avg);
-          }
-        });
-        return {
-          kelas,
-          waliKelas: petaWaliKelas.get(kelas) || '',
-          siswaList,
-          nilaiMap
-        };
-      });
-
-      const fileName = exportRekapNilaiPerKelasExcel({
-        tahunAjaran,
-        semester,
-        kkm: getNilaiKkmSaatIni(),
-        mapelList,
-        classSheets,
-        tanggalCetakLabel: formatTanggalIndonesia(tanggalHariIni()),
-        semuaKelasAdmin: true
-      });
-
-      tutupModal();
-      tampilkanSukses(`Rekap nilai semua kelas berhasil diunduh: "${fileName}".`);
-    } catch (error) {
-      try {
-        handleFirestoreError(error, OperationType.LIST, 'arsipKelas/nilai');
-      } catch (wrapped) {
-        tampilkanError(pesanRamahError(wrapped));
-      }
-    } finally {
-      if (submitBtn && submitBtn.isConnected) {
-        submitBtn.disabled = false;
-        submitBtn.textContent = 'Unduh File Excel';
-      }
-    }
+    });
   });
 
   bukaModal({
@@ -1763,12 +2073,14 @@ async function bukaModalRekapNilaiSemuaKelas() {
 
 export function resetStateAplikasi() {
   cacheRekapAbsenPerFilter.clear();
+  hapusCachePrefix('rekap_absen:');
   cacheRekapAbsen = [];
   cacheAbsensiFallback = [];
   menggunakanFallbackAbsensi = false;
   jumlahDokumenRekapDibaca = 0;
+  cacheRekapNilaiPerFilter.clear();
+  hapusCachePrefix('rekap_nilai:');
   cacheNilai = [];
-  nilaiRekapSudahDimuat = false;
   tabRekapAktif = 'absen';
   kkmSudahDimuatDariServer = false;
 

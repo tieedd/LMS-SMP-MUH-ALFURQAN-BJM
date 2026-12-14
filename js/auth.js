@@ -9,12 +9,13 @@ import {
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import {
   doc,
-  getDoc,
   setDoc,
   serverTimestamp
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import { initFirebase, getFirebaseServices, pesanRamahError, buatIdAman } from './firebase.js';
 import { APP_NAME, APP_SHORT_NAME, SEKOLAH } from './config.js';
+import { bacaDoc, jalankanDenganAksi, resetStatistikBaca } from './ukurBaca.js';
+import { setKonteksCache, hapusSemuaCacheSesi } from './cacheData.js';
 import {
   initNavigasi,
   aturMenuAktif,
@@ -32,6 +33,7 @@ import {
   bukaModal,
   tutupModal,
   escapeHtml,
+  tandaiRekapPerluRefresh,
   resetStateAplikasi as resetUiState
 } from './ui.js';
 import {
@@ -42,6 +44,7 @@ import {
 import {
   initHalamanNilai,
   muatHalamanNilai,
+  resetCacheNilaiUntukPeriodeBaru,
   resetStateAplikasi as resetNilaiState
 } from './nilai.js';
 import {
@@ -74,6 +77,9 @@ function isPermissionDeniedError(error) {
 }
 
 function resetSemuaStateAplikasi() {
+  hapusSemuaCacheSesi();
+  setKonteksCache({ uid: '', role: '' });
+  resetStatistikBaca();
   resetUiState();
   resetAbsenState();
   resetNilaiState();
@@ -310,7 +316,7 @@ function bukaModalLupaSandi() {
 async function muatAtauSiapkanProfil(user) {
   const { db } = getFirebaseServices();
   const userRef = doc(db, 'users', user.uid);
-  const snap = await getDoc(userRef);
+  const snap = await bacaDoc(userRef, { aksi: 'login', koleksi: 'users' });
 
   if (snap.exists()) {
     const data = snap.data();
@@ -324,7 +330,10 @@ async function muatAtauSiapkanProfil(user) {
     }
 
     // Lengkapi field bila dokumen admin lama belum memakai format baru
-    const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+    const adminSnap = await bacaDoc(doc(db, 'admins', user.uid), {
+      aksi: 'login',
+      koleksi: 'admins'
+    });
     if (adminSnap.exists()) {
       const upgraded = {
         uid: user.uid,
@@ -346,7 +355,10 @@ async function muatAtauSiapkanProfil(user) {
   }
 
   // Admin pertama ditentukan lewat dokumen admins/{uid} di Firestore
-  const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+  const adminSnap = await bacaDoc(doc(db, 'admins', user.uid), {
+    aksi: 'login',
+    koleksi: 'admins'
+  });
   if (adminSnap.exists()) {
     const adminProfile = {
       uid: user.uid,
@@ -370,7 +382,10 @@ async function muatAtauSiapkanProfil(user) {
     const idEmail = buatIdAman(emailLower);
     if (idEmail) {
       try {
-        const inviteSnap = await getDoc(doc(db, 'undanganGuru', idEmail));
+        const inviteSnap = await bacaDoc(doc(db, 'undanganGuru', idEmail), {
+          aksi: 'login',
+          koleksi: 'undanganGuru'
+        });
         if (inviteSnap.exists()) {
           const inv = inviteSnap.data() || {};
           if (String(inv.email || '').toLowerCase() === emailLower) {
@@ -524,6 +539,7 @@ async function masukKeAplikasi(user, { paksaRefreshToken = false } = {}) {
   if (noProfileBox) noProfileBox.hidden = true;
   tampilkanErrorLogin('');
   setProfilPengguna(profile);
+  setKonteksCache({ uid: profile.uid || user.uid, role: profile.role });
 
   const peranLabel = getPeranLabel(profile);
   const nameEl = document.getElementById('sidebar-teacher-name');
@@ -542,7 +558,7 @@ async function masukKeAplikasi(user, { paksaRefreshToken = false } = {}) {
   const menuAwal = adalahWaliSaja(profile) ? 'rekap' : 'absen';
   try {
     terapkanTampilanPeran();
-    await muatDataSiswa({ throwOnError: true });
+    await jalankanDenganAksi('login', () => muatDataSiswa({ throwOnError: true }));
     if (!masihAktif()) return;
     sembunyikanBannerGagalMuatData();
     console.info('[login] tahap: data dimuat');
@@ -710,30 +726,45 @@ function inisialisasiSekali() {
     else if (menu === 'data-periode') muatHalamanPeriode();
   });
 
-  document.getElementById('btn-muat-ulang-data')?.addEventListener('click', async () => {
-    const btn = document.getElementById('btn-muat-ulang-data');
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = 'Memuat ulang...';
+  async function prosesMuatUlangSegar(btnTarget, labelDefault) {
+    if (btnTarget) {
+      btnTarget.disabled = true;
+      btnTarget.textContent = 'Memuat ulang...';
     }
     try {
+      hapusSemuaCacheSesi();
+      resetCacheNilaiUntukPeriodeBaru();
+      tandaiRekapPerluRefresh('semua');
       terapkanTampilanPeran();
-      await muatDataSiswa({ throwOnError: true });
+      const menuSaatIni = getMenuAktif();
+      await muatDataSiswa({
+        paksa: true,
+        throwOnError: true,
+        muatSemuaAdmin: menuSaatIni === 'data-siswa' || menuSaatIni === 'data-periode'
+      });
       sembunyikanBannerGagalMuatData();
       console.info('[login] tahap: data berhasil dimuat ulang');
-      aturMenuAktif(getMenuAktif());
-      tampilkanSukses('Data sekolah berhasil dimuat.');
+      aturMenuAktif(menuSaatIni);
+      tampilkanSukses('Data terbaru berhasil dimuat ulang.');
     } catch (error) {
       console.error('[login] gagal memuat ulang data:', error?.code || 'unknown', error);
       const pesan = pesanRamahError(error);
       tampilkanError(pesan);
       tampilkanBannerGagalMuatData(pesan);
     } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = 'Muat Ulang Data';
+      if (btnTarget) {
+        btnTarget.disabled = false;
+        btnTarget.textContent = labelDefault;
       }
     }
+  }
+
+  document.getElementById('btn-muat-ulang-data')?.addEventListener('click', () => {
+    prosesMuatUlangSegar(document.getElementById('btn-muat-ulang-data'), 'Muat Ulang Data');
+  });
+
+  document.getElementById('btn-refresh-cache-data')?.addEventListener('click', () => {
+    prosesMuatUlangSegar(document.getElementById('btn-refresh-cache-data'), 'Muat ulang data');
   });
 }
 

@@ -1,7 +1,5 @@
 import {
   collection,
-  getDoc,
-  getDocs,
   doc,
   setDoc,
   query,
@@ -36,9 +34,12 @@ import {
   isiDataContohSiswa,
   bukaModal,
   tutupModal,
-  tandaiRekapPerluRefresh
+  tandaiRekapPerluRefresh,
+  pastikanSiswaKelas
 } from './ui.js';
 import { downloadTemplateNilaiExcel, parseNilaiExcelFile } from './excel.js';
+import { bacaDoc, bacaDocs, jalankanDenganAksi } from './ukurBaca.js';
+import { ambilCache, simpanCache, hapusCachePrefix } from './cacheData.js';
 
 const NILAI_BATCH_SIZE = 5;
 
@@ -179,12 +180,12 @@ function perbaruiDraftUntukSiswaBerhasil(succeededItems, mapel, semester, tahunA
   });
 }
 
-function getNilaiScopeKey(kelas, mapel) {
-  return isAdmin() ? `admin:${kelas}` : `guru:${kelas}:${mapel}`;
+function getNilaiScopeKey(tahunAjaran, semester, kelas, mapel) {
+  return `${tahunAjaran}|${semester}|${kelas}|${mapel}`;
 }
 
 function perbaruiCacheNilaiSetelahSimpan(kelas, mapel, semester, tahunAjaran, daftarTersimpan) {
-  const scopeKey = getNilaiScopeKey(kelas, mapel);
+  const scopeKey = getNilaiScopeKey(tahunAjaran, semester, kelas, mapel);
   const baseList = [...(cacheNilaiPerScope.get(scopeKey) || semuaNilaiCache)];
   const mapById = new Map(baseList.map((n) => [n.id, n]));
 
@@ -211,6 +212,7 @@ function perbaruiCacheNilaiSetelahSimpan(kelas, mapel, semester, tahunAjaran, da
 
   const updated = Array.from(mapById.values());
   cacheNilaiPerScope.set(scopeKey, updated);
+  simpanCache(`nilai_scope:${scopeKey}`, updated);
   semuaNilaiCache = updated;
   tandaiRekapPerluRefresh('nilai');
 }
@@ -226,14 +228,33 @@ function perbaruiTampilanBobot() {
   }
 }
 
-async function muatBobotNilai() {
-  if (bobotSudahDimuat) {
+async function muatBobotNilai(paksa = false) {
+  if (!paksa && bobotSudahDimuat) {
     perbaruiTampilanBobot();
     return;
   }
+  if (!paksa) {
+    const cached = ambilCache('bobotNilai');
+    if (
+      cached &&
+      typeof cached.tugas === 'number' &&
+      typeof cached.asas === 'number' &&
+      cached.tugas >= 0 &&
+      cached.asas >= 0 &&
+      cached.tugas + cached.asas === 100
+    ) {
+      bobotNilai = { tugas: cached.tugas, asas: cached.asas };
+      bobotSudahDimuat = true;
+      perbaruiTampilanBobot();
+      return;
+    }
+  }
   const { db } = getFirebaseServices();
   try {
-    const snap = await getDoc(doc(db, 'pengaturan', 'bobotNilai'));
+    const snap = await bacaDoc(doc(db, 'pengaturan', 'bobotNilai'), {
+      aksi: 'buka-nilai',
+      koleksi: 'pengaturan'
+    });
     if (snap.exists()) {
       const d = snap.data() || {};
       const hanyaFieldBaru = Object.keys(d).every((k) =>
@@ -250,6 +271,7 @@ async function muatBobotNilai() {
         bobotNilai = { tugas: d.tugas, asas: d.asas };
       }
     }
+    simpanCache('bobotNilai', bobotNilai);
     bobotSudahDimuat = true;
   } catch {
     // Gunakan default 60/40 jika pengaturan belum ada
@@ -350,6 +372,8 @@ function bukaModalBobotNilai() {
         updatedAt: serverTimestamp()
       });
       bobotNilai = { tugas, asas };
+      bobotSudahDimuat = true;
+      simpanCache('bobotNilai', bobotNilai);
       perbaruiTampilanBobot();
       isiDraftDariFilterSaatIni();
       tutupModal();
@@ -518,14 +542,31 @@ function renderInputNilai() {
     return;
   }
 
-  const semuaSiswa = getDaftarSiswaAktif();
-  if (semuaSiswa.length === 0) {
+  const kelas = document.getElementById('nilai-kelas')?.value || '';
+  const mapel = document.getElementById('nilai-mapel')?.value || '';
+  if (!kelas || !mapel) {
     if (saveBar) saveBar.hidden = true;
     if (excelActions) excelActions.hidden = true;
-    if (isAdmin()) {
+    container.innerHTML = `
+      <div class="empty-state">
+        <h2 class="empty-title">Pilih Kelas &amp; Mata Pelajaran</h2>
+        <p class="empty-desc">
+          Pilih kelas dan mata pelajaran pada kotak di atas untuk mengisi nilai Tugas dan ASAS.
+        </p>
+      </div>
+    `;
+    return;
+  }
+
+  const siswaList = getSiswaKelasNilai();
+  if (siswaList.length === 0) {
+    if (saveBar) saveBar.hidden = true;
+    if (excelActions) excelActions.hidden = true;
+    const semuaSiswa = getDaftarSiswaAktif();
+    if (semuaSiswa.length === 0 && isAdmin()) {
       container.innerHTML = `
         <div class="empty-state">
-          <h2 class="empty-title">Belum Ada Data Siswa</h2>
+          <h2 class="empty-title">Belum Ada Siswa di Kelas ${escapeHtml(kelas)}</h2>
           <p class="empty-desc">
             Tambahkan siswa terlebih dahulu di menu Data Siswa agar Anda dapat menginput nilai mereka.
           </p>
@@ -545,7 +586,7 @@ function renderInputNilai() {
       container
         .querySelector('#btn-nilai-contoh')
         ?.addEventListener('click', isiDataContohSiswa);
-    } else {
+    } else if (!isAdmin() && semuaSiswa.length === 0) {
       container.innerHTML = `
         <div class="empty-state">
           <h2 class="empty-title">Belum Ada Siswa di Kelas Anda</h2>
@@ -554,23 +595,16 @@ function renderInputNilai() {
           </p>
         </div>
       `;
+    } else {
+      container.innerHTML = `
+        <div class="empty-state">
+          <h2 class="empty-title">Tidak Ada Siswa di Kelas ${escapeHtml(kelas)}</h2>
+          <p class="empty-desc">
+            Silakan pilih kelas lain atau tambahkan siswa ke kelas ini.
+          </p>
+        </div>
+      `;
     }
-    return;
-  }
-
-  const siswaList = getSiswaKelasNilai();
-  const mapel = document.getElementById('nilai-mapel')?.value || '';
-  if (siswaList.length === 0 || !mapel) {
-    if (saveBar) saveBar.hidden = true;
-    if (excelActions) excelActions.hidden = true;
-    container.innerHTML = `
-      <div class="empty-state">
-        <h2 class="empty-title">Pilih Kelas &amp; Mata Pelajaran</h2>
-        <p class="empty-desc">
-          Pilih kelas dan mata pelajaran pada kotak di atas untuk mengisi nilai Tugas dan ASAS.
-        </p>
-      </div>
-    `;
     return;
   }
 
@@ -900,7 +934,8 @@ function renderPratinjauImportNilai() {
 }
 
 async function simpanHasilImportNilaiBatch() {
-  if (!previewNilaiState || previewNilaiState.validRows.length === 0) return;
+  return await jalankanDenganAksi('simpan-nilai', async () => {
+    if (!previewNilaiState || previewNilaiState.validRows.length === 0) return;
 
   const { kelas, mapel, semester, validRows } = previewNilaiState;
   const periode = getPeriodeAktif();
@@ -997,78 +1032,100 @@ async function simpanHasilImportNilaiBatch() {
       currentBtn.textContent = `Simpan (${sisaValid} Nilai Valid)`;
     }
   }
+  });
 }
 
 async function muatNilaiUntukFilterSaatIni(paksaMuatUlang = false) {
-  const adminMode = isAdmin();
-  const guruMode = isGuru();
-  if (!adminMode && !guruMode) {
-    semuaNilaiCache = [];
-    isiDraftDariFilterSaatIni();
-    return;
-  }
-
-  const kelasDiizinkan = getKelasInputDiizinkan();
-  const mapelDiizinkan = getMapelInputDiizinkan();
-  const kelas = document.getElementById('nilai-kelas')?.value || '';
-  const mapel = document.getElementById('nilai-mapel')?.value || '';
-
-  if (
-    (Array.isArray(kelasDiizinkan) && kelasDiizinkan.length === 0) ||
-    (Array.isArray(mapelDiizinkan) && mapelDiizinkan.length === 0) ||
-    !kelas ||
-    (!adminMode && !mapel) ||
-    (guruMode &&
-      ((Array.isArray(kelasDiizinkan) && !kelasDiizinkan.includes(kelas)) ||
-        (Array.isArray(mapelDiizinkan) && !mapelDiizinkan.includes(mapel))))
-  ) {
-    semuaNilaiCache = [];
-    isiDraftDariFilterSaatIni();
-    return;
-  }
-
-  const scopeKey = getNilaiScopeKey(kelas, mapel);
-  if (!paksaMuatUlang && cacheNilaiPerScope.has(scopeKey)) {
-    semuaNilaiCache = cacheNilaiPerScope.get(scopeKey) || [];
-    isiDraftDariFilterSaatIni();
-    return;
-  }
-
-  const { db } = getFirebaseServices();
-
-  try {
-    const items = [];
-    const q = adminMode
-      ? query(collection(db, 'nilai'), where('kelas', '==', kelas))
-      : query(
-          collection(db, 'nilai'),
-          where('kelas', '==', kelas),
-          where('mapel', '==', mapel)
-        );
-    const snap = await getDocs(q);
-    snap.forEach((d) => items.push({ id: d.id, ...d.data() }));
-    cacheNilaiPerScope.set(scopeKey, items);
-    semuaNilaiCache = items;
-  } catch (error) {
-    try {
-      handleFirestoreError(error, OperationType.LIST, 'nilai');
-    } catch (wrapped) {
-      tampilkanError(pesanRamahError(wrapped));
+  return await jalankanDenganAksi('buka-nilai', async () => {
+    const adminMode = isAdmin();
+    const guruMode = isGuru();
+    if (!adminMode && !guruMode) {
+      semuaNilaiCache = [];
+      isiDraftDariFilterSaatIni();
+      return;
     }
-  }
 
-  isiDraftDariFilterSaatIni();
+    const kelasDiizinkan = getKelasInputDiizinkan();
+    const mapelDiizinkan = getMapelInputDiizinkan();
+    const kelas = document.getElementById('nilai-kelas')?.value || '';
+    const mapel = document.getElementById('nilai-mapel')?.value || '';
+
+    if (
+      (Array.isArray(kelasDiizinkan) && kelasDiizinkan.length === 0) ||
+      (Array.isArray(mapelDiizinkan) && mapelDiizinkan.length === 0) ||
+      !kelas ||
+      !mapel ||
+      (guruMode &&
+        ((Array.isArray(kelasDiizinkan) && !kelasDiizinkan.includes(kelas)) ||
+          (Array.isArray(mapelDiizinkan) && !mapelDiizinkan.includes(mapel))))
+    ) {
+      semuaNilaiCache = [];
+      isiDraftDariFilterSaatIni();
+      return;
+    }
+
+    await pastikanSiswaKelas(kelas, { paksa: paksaMuatUlang, aksi: 'buka-nilai' });
+
+    const { tahunAjaran, semester, tahunAwal } = getPeriodeAktif();
+    const scopeKey = getNilaiScopeKey(tahunAjaran, semester, kelas, mapel);
+    if (!paksaMuatUlang && cacheNilaiPerScope.has(scopeKey)) {
+      semuaNilaiCache = cacheNilaiPerScope.get(scopeKey) || [];
+      isiDraftDariFilterSaatIni();
+      return;
+    }
+    if (!paksaMuatUlang) {
+      const cachedScope = ambilCache(`nilai_scope:${scopeKey}`);
+      if (Array.isArray(cachedScope)) {
+        cacheNilaiPerScope.set(scopeKey, cachedScope);
+        semuaNilaiCache = cachedScope;
+        isiDraftDariFilterSaatIni();
+        return;
+      }
+    }
+
+    const { db } = getFirebaseServices();
+
+    try {
+      const items = [];
+      const constraints = [
+        where('kelas', '==', kelas),
+        where('mapel', '==', mapel),
+        where('semester', '==', semester)
+      ];
+      if (tahunAjaran && tahunAjaran !== tahunAwal) {
+        constraints.push(where('tahunAjaran', '==', tahunAjaran));
+      }
+      const q = query(collection(db, 'nilai'), ...constraints);
+      const snap = await bacaDocs(q, { aksi: 'buka-nilai', koleksi: 'nilai' });
+      snap.forEach((d) => items.push({ id: d.id, ...d.data() }));
+      cacheNilaiPerScope.set(scopeKey, items);
+      simpanCache(`nilai_scope:${scopeKey}`, items);
+      semuaNilaiCache = items;
+    } catch (error) {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'nilai');
+      } catch (wrapped) {
+        tampilkanError(pesanRamahError(wrapped));
+      }
+    }
+
+    isiDraftDariFilterSaatIni();
+  });
 }
 
 export async function muatHalamanNilai() {
-  perbaruiTampilanPeriodeHeader();
-  await muatBobotNilai();
-  sinkronkanDropdownMapelInput();
-  await muatNilaiUntukFilterSaatIni();
+  return await jalankanDenganAksi('buka-nilai', async () => {
+    perbaruiTampilanPeriodeHeader();
+    await muatBobotNilai();
+    sinkronkanDropdownMapelInput();
+    await muatNilaiUntukFilterSaatIni();
+  });
 }
 
 export function resetCacheNilaiUntukPeriodeBaru() {
+  bobotSudahDimuat = false;
   cacheNilaiPerScope.clear();
+  hapusCachePrefix('nilai_scope:');
   semuaNilaiCache = [];
   nilaiDraft = new Map();
   previewNilaiState = null;
@@ -1095,6 +1152,7 @@ function parseSkorOpsional(raw, namaSiswa, labelKomponen) {
 }
 
 async function simpanSemuaNilai() {
+  return await jalankanDenganAksi('simpan-nilai', async () => {
   const kelas = document.getElementById('nilai-kelas')?.value || '';
   const mapel = document.getElementById('nilai-mapel')?.value || '';
   const { tahunAjaran, semester } = getPeriodeAktif();
@@ -1210,6 +1268,7 @@ async function simpanSemuaNilai() {
       btn.textContent = 'Simpan Semua Nilai';
     }
   }
+  });
 }
 
 export function initHalamanNilai() {
@@ -1284,6 +1343,7 @@ export function resetStateAplikasi() {
   bobotNilai = { tugas: 60, asas: 40 };
   bobotSudahDimuat = false;
   cacheNilaiPerScope.clear();
+  hapusCachePrefix('nilai_scope:');
   semuaNilaiCache = [];
   nilaiDraft = new Map();
   previewNilaiState = null;

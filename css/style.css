@@ -2664,3 +2664,58 @@ a:focus-visible {
   gap: 6px;
 }
 
+.cache-refresh-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px 10px;
+  margin-bottom: 12px;
+}
+
+.cache-refresh-hint {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.btn-refresh-cache {
+  min-height: 36px;
+  padding: 5px 12px;
+  font-size: 13px;
+}
+
+.read-stats-columns {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+  margin-top: 12px;
+}
+
+@media (min-width: 768px) {
+  .read-stats-columns {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.read-stats-table-block {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.read-stats-heading {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.read-stats-code {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.data-table--compact th,
+.data-table--compact td {
+  padding: 8px 10px;
+  font-size: 14px;
+}

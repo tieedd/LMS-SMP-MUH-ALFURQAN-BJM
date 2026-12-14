@@ -1,7 +1,5 @@
 import {
   collection,
-  getDocs,
-  getDoc,
   setDoc,
   updateDoc,
   deleteDoc,
@@ -28,12 +26,26 @@ import {
   parseGuruExcelFile,
   exportBackupSemuaDataExcel
 } from './excel.js';
+import {
+  bacaDoc,
+  bacaDocs,
+  hitungDokumen,
+  renderPanelStatistikBaca
+} from './ukurBaca.js';
+import {
+  ambilCache,
+  simpanCache,
+  hapusCache,
+  hapusCachePrefix
+} from './cacheData.js';
 
 // ==========================================================================
 // State Bersama Data Master (Siswa, Kelas, Mapel, Akun) & Navigasi
 // ==========================================================================
 
 let daftarSiswa = [];
+let loadedSiswaKelasSet = new Set();
+let semuaSiswaAdminDimuat = false;
 let daftarKelas = [];
 let daftarMapel = [];
 let daftarAkun = [];
@@ -46,6 +58,20 @@ let previewImportGuruState = null;
 let backupPromosiSudahDiunduh = false;
 const menuChangeCallbacks = [];
 const rekapPerluRefresh = { absen: true, nilai: true };
+
+const LAST_BACKUP_TS_KEY = 'al_furqan_last_backup_ts';
+const KOLEKSI_BACKUP_LISTABLE = [
+  { key: 'siswa', label: 'Data Siswa' },
+  { key: 'kelas', label: 'Daftar Kelas' },
+  { key: 'mapel', label: 'Mata Pelajaran' },
+  { key: 'absensi', label: 'Absensi Harian' },
+  { key: 'rekapAbsen', label: 'Rekap Absen Bulanan' },
+  { key: 'nilai', label: 'Nilai Siswa' },
+  { key: 'users', label: 'Akun Pengguna' },
+  { key: 'undanganGuru', label: 'Undangan Guru' },
+  { key: 'arsipKelas', label: 'Arsip Kelas' },
+  { key: 'riwayatPeriode', label: 'Riwayat Periode' }
+];
 
 function getDefaultTahunAjaran() {
   const now = new Date();
@@ -585,11 +611,13 @@ export function aturMenuAktif(menu) {
   }
 
   if (menu === 'data-siswa') {
-    muatDataSiswa();
+    muatDataSiswa({ muatSemuaAdmin: adminMode });
   } else if (menu === 'data-akademik' && adminMode) {
     muatDataKelasDanMapel().then(() => renderHalamanAkademik());
   } else if (menu === 'data-akun' && adminMode) {
     muatDaftarAkun(true);
+  } else if (menu === 'data-cadangan' && adminMode) {
+    renderPanelStatistikBaca({ tampilkan: true });
   }
 
   menuChangeCallbacks.forEach((cb) => cb(menu));
@@ -652,6 +680,7 @@ export function setPeriodeAktifLokal(nextPeriode) {
     sudahDiatur: Boolean(nextPeriode?.sudahDiatur ?? true)
   };
   periodeSudahDimuat = true;
+  simpanCache('periodeAktif', periodeAktif);
   tandaiRekapPerluRefresh('nilai');
   perbaruiTampilanPeriodeHeader();
 }
@@ -688,14 +717,30 @@ export function perbaruiTampilanPeriodeHeader() {
 }
 
 export async function muatPeriodeAktif({ paksa = false, throwOnError = false } = {}) {
-  if (periodeSudahDimuat && !paksa) {
-    perbaruiTampilanPeriodeHeader();
-    return getPeriodeAktif();
+  if (!paksa) {
+    if (periodeSudahDimuat) {
+      perbaruiTampilanPeriodeHeader();
+      return getPeriodeAktif();
+    }
+    const cached = ambilCache('periodeAktif');
+    if (cached && cached.tahunAjaran) {
+      periodeAktif = {
+        tahunAjaran: cached.tahunAjaran,
+        semester: cached.semester === 'Genap' ? 'Genap' : 'Ganjil',
+        tahunAwal: cached.tahunAwal || cached.tahunAjaran,
+        sudahDiatur: Boolean(cached.sudahDiatur)
+      };
+      periodeSudahDimuat = true;
+      perbaruiTampilanPeriodeHeader();
+      return getPeriodeAktif();
+    }
   }
 
   const { db } = getFirebaseServices();
   try {
-    const snap = await getDoc(doc(db, 'pengaturan', 'periodeAktif'));
+    const snap = await bacaDoc(doc(db, 'pengaturan', 'periodeAktif'), {
+      koleksi: 'pengaturan'
+    });
     if (snap.exists()) {
       const d = snap.data() || {};
       const ta = /^\d{4}-\d{4}$/.test(String(d.tahunAjaran || ''))
@@ -719,6 +764,7 @@ export async function muatPeriodeAktif({ paksa = false, throwOnError = false } =
       };
     }
     periodeSudahDimuat = true;
+    simpanCache('periodeAktif', periodeAktif);
   } catch (error) {
     if (throwOnError) throw error;
   }
@@ -753,6 +799,14 @@ export function getDaftarKelasMaster() {
 
 export function getDaftarMapelMaster() {
   return daftarMapel;
+}
+
+export function getDaftarAkunMaster() {
+  return daftarAkun;
+}
+
+export function isAkunSudahDimuat() {
+  return akunSudahDimuat;
 }
 
 export function getDaftarKelas() {
@@ -836,53 +890,131 @@ export function sinkronkanDropdownKelas() {
   });
 }
 
-export async function muatDataKelasDanMapel({ throwOnError = false } = {}) {
+function normalisasiDocSiswa(d) {
+  const data = typeof d.data === 'function' ? d.data() || {} : d || {};
+  const id = d.id || data.id || data.nis || '';
+  return {
+    id,
+    nis: id,
+    nama: data.nama || '',
+    kelas: data.kelas || '',
+    jk: data.jk || data.jenisKelamin || 'L',
+    status: data.status === 'lulus' ? 'lulus' : 'aktif',
+    lulusTahun: typeof data.lulusTahun === 'string' ? data.lulusTahun : ''
+  };
+}
+
+function gabungDanUrutkanSiswa(list) {
+  const map = new Map();
+  (list || []).forEach((item) => {
+    if (item && item.id) {
+      map.set(item.id, item);
+    }
+  });
+  const items = Array.from(map.values());
+  items.sort((a, b) => {
+    const cmpKelas = String(a.kelas || '').localeCompare(String(b.kelas || ''), 'id');
+    if (cmpKelas !== 0) return cmpKelas;
+    return String(a.nama || '').localeCompare(String(b.nama || ''), 'id');
+  });
+  return items;
+}
+
+function sanitasiMasterUntukCache(items) {
+  return (items || []).map((item) => ({
+    id: item.id || '',
+    nama: item.nama || '',
+    ...(item.waliKelas !== undefined ? { waliKelas: item.waliKelas || '' } : {}),
+    ...(item.tahunAjaran !== undefined ? { tahunAjaran: item.tahunAjaran || '' } : {})
+  }));
+}
+
+function invalidasiCacheMaster({ siswa = false, kelas = false, mapel = false, kelasList = [] } = {}) {
+  if (siswa) {
+    hapusCache('siswa_all');
+    semuaSiswaAdminDimuat = false;
+    if (Array.isArray(kelasList) && kelasList.length > 0) {
+      kelasList.forEach((k) => {
+        if (!k) return;
+        hapusCache(`siswa_kelas:${k}`);
+        loadedSiswaKelasSet.delete(k);
+      });
+    } else {
+      hapusCachePrefix('siswa_kelas:');
+      loadedSiswaKelasSet.clear();
+    }
+  }
+  if (kelas) hapusCache('kelas');
+  if (mapel) hapusCache('mapel');
+}
+
+export async function muatDataKelasDanMapel({ paksa = false, throwOnError = false } = {}) {
   const { db } = getFirebaseServices();
   const role = getPeranPengguna();
   const kelasDiizinkan = getKelasYangDiizinkan();
   const mapelDiampu = Array.isArray(profilPengguna?.mapelDiampu) ? profilPengguna.mapelDiampu : [];
 
   try {
-    // 1. Muat kelas (gabungan kelasDiampu & waliKelas untuk guru/wali_kelas; query per kelas)
-    const kelasMap = new Map();
-    if (role === 'admin') {
-      const snap = await getDocs(collection(db, 'kelas'));
-      snap.forEach((d) => kelasMap.set(d.id, { id: d.id, ...d.data() }));
-    } else if (Array.isArray(kelasDiizinkan) && kelasDiizinkan.length > 0) {
-      const kelasUnik = Array.from(new Set(kelasDiizinkan.filter(Boolean)));
-      const snaps = await Promise.all(
-        kelasUnik.map((k) => getDocs(query(collection(db, 'kelas'), where('nama', '==', k))))
-      );
-      snaps.forEach((snap) => {
+    // 1. Muat kelas (pakai cache sessionStorage jika tersedia dan tidak dipaksa)
+    const cachedKelas = !paksa ? ambilCache('kelas') : null;
+    if (Array.isArray(cachedKelas)) {
+      daftarKelas = cachedKelas;
+    } else {
+      const kelasMap = new Map();
+      if (role === 'admin') {
+        const snap = await bacaDocs(collection(db, 'kelas'), { koleksi: 'kelas' });
         snap.forEach((d) => kelasMap.set(d.id, { id: d.id, ...d.data() }));
-      });
-    }
-    const kelasItems = Array.from(kelasMap.values());
-    kelasItems.sort((a, b) => String(a.nama || a.id).localeCompare(String(b.nama || b.id), 'id'));
-    daftarKelas = kelasItems;
-
-    // 2. Muat mapel (query tanpa filter hanya untuk admin; pemilik kelas perwalian memakai filter >= '')
-    const mapelMap = new Map();
-    if (role === 'admin') {
-      const snap = await getDocs(collection(db, 'mapel'));
-      snap.forEach((d) => mapelMap.set(d.id, { id: d.id, ...d.data() }));
-    } else if (punyaKelasPerwalian()) {
-      const snap = await getDocs(query(collection(db, 'mapel'), where('nama', '>=', '')));
-      snap.forEach((d) => mapelMap.set(d.id, { id: d.id, ...d.data() }));
-    } else if (role === 'guru') {
-      const mapelUnik = Array.from(new Set(mapelDiampu.filter(Boolean)));
-      if (mapelUnik.length > 0) {
+      } else if (Array.isArray(kelasDiizinkan) && kelasDiizinkan.length > 0) {
+        const kelasUnik = Array.from(new Set(kelasDiizinkan.filter(Boolean)));
         const snaps = await Promise.all(
-          mapelUnik.map((m) => getDocs(query(collection(db, 'mapel'), where('nama', '==', m))))
+          kelasUnik.map((k) =>
+            bacaDocs(query(collection(db, 'kelas'), where('nama', '==', k)), { koleksi: 'kelas' })
+          )
         );
         snaps.forEach((snap) => {
-          snap.forEach((d) => mapelMap.set(d.id, { id: d.id, ...d.data() }));
+          snap.forEach((d) => kelasMap.set(d.id, { id: d.id, ...d.data() }));
         });
       }
+      const kelasItems = Array.from(kelasMap.values());
+      kelasItems.sort((a, b) => String(a.nama || a.id).localeCompare(String(b.nama || b.id), 'id'));
+      daftarKelas = kelasItems;
+      simpanCache('kelas', sanitasiMasterUntukCache(kelasItems));
     }
-    daftarMapel = Array.from(mapelMap.values()).sort((a, b) =>
-      String(a.nama || '').localeCompare(String(b.nama || ''), 'id')
-    );
+
+    // 2. Muat mapel (pakai cache sessionStorage jika tersedia; guru wali kelas memakai cache mapel yg sama)
+    const cachedMapel = !paksa ? ambilCache('mapel') : null;
+    if (Array.isArray(cachedMapel)) {
+      daftarMapel = cachedMapel;
+    } else {
+      const mapelMap = new Map();
+      if (role === 'admin') {
+        const snap = await bacaDocs(collection(db, 'mapel'), { koleksi: 'mapel' });
+        snap.forEach((d) => mapelMap.set(d.id, { id: d.id, ...d.data() }));
+      } else if (punyaKelasPerwalian()) {
+        const snap = await bacaDocs(query(collection(db, 'mapel'), where('nama', '>=', '')), {
+          koleksi: 'mapel'
+        });
+        snap.forEach((d) => mapelMap.set(d.id, { id: d.id, ...d.data() }));
+      } else if (role === 'guru') {
+        const mapelUnik = Array.from(new Set(mapelDiampu.filter(Boolean)));
+        if (mapelUnik.length > 0) {
+          const snaps = await Promise.all(
+            mapelUnik.map((m) =>
+              bacaDocs(query(collection(db, 'mapel'), where('nama', '==', m)), {
+                koleksi: 'mapel'
+              })
+            )
+          );
+          snaps.forEach((snap) => {
+            snap.forEach((d) => mapelMap.set(d.id, { id: d.id, ...d.data() }));
+          });
+        }
+      }
+      daftarMapel = Array.from(mapelMap.values()).sort((a, b) =>
+        String(a.nama || '').localeCompare(String(b.nama || ''), 'id')
+      );
+      simpanCache('mapel', sanitasiMasterUntukCache(daftarMapel));
+    }
 
     if (isAdmin() && menuAktif === 'data-akademik') {
       renderHalamanAkademik();
@@ -898,67 +1030,180 @@ export async function muatDataKelasDanMapel({ throwOnError = false } = {}) {
   }
 }
 
-export async function muatDataSiswa({ throwOnError = false } = {}) {
+export async function pastikanSiswaKelas(kelas, { paksa = false, aksi = '' } = {}) {
+  const kelasTarget = String(kelas || '').trim();
+  if (!kelasTarget) return [];
+
+  if (!paksa) {
+    if (semuaSiswaAdminDimuat) {
+      return getDaftarSiswaAktif().filter((s) => s.kelas === kelasTarget);
+    }
+    if (isAdmin()) {
+      const cachedAll = ambilCache('siswa_all');
+      if (Array.isArray(cachedAll)) {
+        daftarSiswa = gabungDanUrutkanSiswa(cachedAll);
+        semuaSiswaAdminDimuat = true;
+        return getDaftarSiswaAktif().filter((s) => s.kelas === kelasTarget);
+      }
+    }
+    if (loadedSiswaKelasSet.has(kelasTarget)) {
+      return getDaftarSiswaAktif().filter((s) => s.kelas === kelasTarget);
+    }
+    const cachedKelas = ambilCache(`siswa_kelas:${kelasTarget}`);
+    if (Array.isArray(cachedKelas)) {
+      const lainnya = daftarSiswa.filter((s) => s.kelas !== kelasTarget);
+      daftarSiswa = gabungDanUrutkanSiswa([...lainnya, ...cachedKelas]);
+      loadedSiswaKelasSet.add(kelasTarget);
+      return getDaftarSiswaAktif().filter((s) => s.kelas === kelasTarget);
+    }
+  }
+
+  const diizinkan = getKelasYangDiizinkan();
+  if (Array.isArray(diizinkan) && !diizinkan.includes(kelasTarget)) {
+    return [];
+  }
+
+  const { db } = getFirebaseServices();
+  try {
+    const snap = await bacaDocs(query(collection(db, 'siswa'), where('kelas', '==', kelasTarget)), {
+      aksi,
+      koleksi: 'siswa'
+    });
+    const listKelas = [];
+    snap.forEach((d) => listKelas.push(normalisasiDocSiswa(d)));
+    listKelas.sort((a, b) => String(a.nama || '').localeCompare(String(b.nama || ''), 'id'));
+
+    simpanCache(`siswa_kelas:${kelasTarget}`, listKelas);
+    const lainnya = daftarSiswa.filter((s) => s.kelas !== kelasTarget);
+    daftarSiswa = gabungDanUrutkanSiswa([...lainnya, ...listKelas]);
+    loadedSiswaKelasSet.add(kelasTarget);
+    return getDaftarSiswaAktif().filter((s) => s.kelas === kelasTarget);
+  } catch (error) {
+    console.error('[data] gagal memuat siswa per kelas:', error?.code || 'unknown', error);
+    try {
+      handleFirestoreError(error, OperationType.LIST, 'siswa');
+    } catch (wrapped) {
+      tampilkanError(wrapped.friendlyMessage || 'Gagal memuat daftar siswa kelas.');
+    }
+    return getDaftarSiswaAktif().filter((s) => s.kelas === kelasTarget);
+  }
+}
+
+export async function pastikanSemuaSiswaAdmin({ paksa = false } = {}) {
+  if (!isAdmin()) return daftarSiswa;
+  if (semuaSiswaAdminDimuat && !paksa) {
+    return daftarSiswa;
+  }
+  return await muatDataSiswa({ paksa, muatSemuaAdmin: true });
+}
+
+export async function muatDataSiswa({
+  paksa = false,
+  throwOnError = false,
+  muatSemuaAdmin = false
+} = {}) {
   const { db } = getFirebaseServices();
   const role = getPeranPengguna();
   const kelasDiizinkan = getKelasYangDiizinkan();
 
-  await muatPeriodeAktif({ throwOnError });
-  await muatDataKelasDanMapel({ throwOnError });
+  await muatPeriodeAktif({ paksa, throwOnError });
+  await muatDataKelasDanMapel({ paksa, throwOnError });
 
   if (Array.isArray(kelasDiizinkan) && kelasDiizinkan.length === 0) {
     daftarSiswa = [];
+    loadedSiswaKelasSet.clear();
     sinkronkanDropdownKelas();
     renderHalamanSiswa();
     return daftarSiswa;
   }
 
   try {
-    const siswaMap = new Map();
     if (role === 'admin') {
-      const snap = await getDocs(collection(db, 'siswa'));
-      snap.forEach((d) => {
-        const data = d.data();
-        siswaMap.set(d.id, {
-          id: d.id,
-          nis: d.id,
-          nama: data.nama || '',
-          kelas: data.kelas || '',
-          jk: data.jk || data.jenisKelamin || 'L',
-          status: data.status === 'lulus' ? 'lulus' : 'aktif',
-          lulusTahun: typeof data.lulusTahun === 'string' ? data.lulusTahun : ''
-        });
-      });
-    } else if (Array.isArray(kelasDiizinkan) && kelasDiizinkan.length > 0) {
-      const kelasUnik = Array.from(new Set(kelasDiizinkan.filter(Boolean)));
-      const snaps = await Promise.all(
-        kelasUnik.map((k) => getDocs(query(collection(db, 'siswa'), where('kelas', '==', k))))
-      );
-      snaps.forEach((snap) => {
-        snap.forEach((d) => {
-          const data = d.data();
-          siswaMap.set(d.id, {
-            id: d.id,
-            nis: d.id,
-            nama: data.nama || '',
-            kelas: data.kelas || '',
-            jk: data.jk || data.jenisKelamin || 'L',
-            status: data.status === 'lulus' ? 'lulus' : 'aktif',
-            lulusTahun: typeof data.lulusTahun === 'string' ? data.lulusTahun : ''
+      if (paksa && !muatSemuaAdmin) {
+        semuaSiswaAdminDimuat = false;
+        loadedSiswaKelasSet.clear();
+        daftarSiswa = [];
+      }
+
+      if (!muatSemuaAdmin) {
+        const cachedAll = !paksa ? ambilCache('siswa_all') : null;
+        if (Array.isArray(cachedAll)) {
+          daftarSiswa = gabungDanUrutkanSiswa(cachedAll);
+          semuaSiswaAdminDimuat = true;
+        } else {
+          const terkumpul = [];
+          daftarKelas.forEach((k) => {
+            const namaKelas = k.nama || k.id;
+            if (!namaKelas) return;
+            const ck = !paksa ? ambilCache(`siswa_kelas:${namaKelas}`) : null;
+            if (Array.isArray(ck)) {
+              terkumpul.push(...ck);
+              loadedSiswaKelasSet.add(namaKelas);
+            }
           });
-        });
+          daftarSiswa = gabungDanUrutkanSiswa(terkumpul);
+        }
+
+        tandaiRekapPerluRefresh('semua');
+        sinkronkanDropdownKelas();
+        if (menuAktif === 'data-siswa') {
+          renderHalamanSiswa();
+        }
+        return daftarSiswa;
+      }
+
+      const cachedAll = !paksa ? ambilCache('siswa_all') : null;
+      if (Array.isArray(cachedAll)) {
+        daftarSiswa = gabungDanUrutkanSiswa(cachedAll);
+        semuaSiswaAdminDimuat = true;
+      } else {
+        const snap = await bacaDocs(collection(db, 'siswa'), { koleksi: 'siswa' });
+        const list = [];
+        snap.forEach((d) => list.push(normalisasiDocSiswa(d)));
+        daftarSiswa = gabungDanUrutkanSiswa(list);
+        semuaSiswaAdminDimuat = true;
+        simpanCache('siswa_all', daftarSiswa);
+      }
+
+      tandaiRekapPerluRefresh('semua');
+      sinkronkanDropdownKelas();
+      renderHalamanSiswa();
+      return daftarSiswa;
+    }
+
+    // Guru / Wali Kelas: muat per kelas dan manfaatkan cache per kelas
+    const kelasUnik = Array.from(new Set((kelasDiizinkan || []).filter(Boolean)));
+    const terkumpul = [];
+    const kelasPerluQuery = [];
+
+    kelasUnik.forEach((k) => {
+      const ck = !paksa ? ambilCache(`siswa_kelas:${k}`) : null;
+      if (Array.isArray(ck)) {
+        terkumpul.push(...ck);
+        loadedSiswaKelasSet.add(k);
+      } else {
+        kelasPerluQuery.push(k);
+      }
+    });
+
+    if (kelasPerluQuery.length > 0) {
+      const snaps = await Promise.all(
+        kelasPerluQuery.map((k) =>
+          bacaDocs(query(collection(db, 'siswa'), where('kelas', '==', k)), { koleksi: 'siswa' })
+        )
+      );
+      snaps.forEach((snap, idx) => {
+        const namaKelas = kelasPerluQuery[idx];
+        const listKelas = [];
+        snap.forEach((d) => listKelas.push(normalisasiDocSiswa(d)));
+        listKelas.sort((a, b) => String(a.nama || '').localeCompare(String(b.nama || ''), 'id'));
+        simpanCache(`siswa_kelas:${namaKelas}`, listKelas);
+        loadedSiswaKelasSet.add(namaKelas);
+        terkumpul.push(...listKelas);
       });
     }
 
-    const items = Array.from(siswaMap.values());
-
-    items.sort((a, b) => {
-      const cmpKelas = String(a.kelas || '').localeCompare(String(b.kelas || ''), 'id');
-      if (cmpKelas !== 0) return cmpKelas;
-      return String(a.nama || '').localeCompare(String(b.nama || ''), 'id');
-    });
-
-    daftarSiswa = items;
+    daftarSiswa = gabungDanUrutkanSiswa(terkumpul);
     tandaiRekapPerluRefresh('semua');
     sinkronkanDropdownKelas();
     renderHalamanSiswa();
@@ -1004,8 +1249,9 @@ export async function isiKelasDanMapelAwal() {
       }
     });
     await batch.commit();
+    invalidasiCacheMaster({ kelas: true, mapel: true });
     tampilkanSukses('Daftar kelas (7A–9B) dan 12 mata pelajaran standar berhasil dibuat.');
-    await muatDataKelasDanMapel();
+    await muatDataKelasDanMapel({ paksa: true });
     sinkronkanDropdownKelas();
     renderHalamanAkademik();
   } catch (error) {
@@ -1054,8 +1300,9 @@ export async function isiDataContohSiswa() {
     });
 
     await batch.commit();
+    invalidasiCacheMaster({ siswa: true, kelas: true });
     tampilkanSukses('10 contoh data siswa dan kelas 7A/7B berhasil ditambahkan.');
-    await muatDataSiswa();
+    await muatDataSiswa({ paksa: true, muatSemuaAdmin: true });
     menuChangeCallbacks.forEach((cb) => cb(menuAktif));
   } catch (error) {
     try {
@@ -1202,7 +1449,7 @@ function bukaFormSiswa(siswaEdit = null) {
         tampilkanSukses(`Data siswa ${nama} berhasil diperbarui.`);
       } else {
         const ref = doc(db, 'siswa', nis);
-        const existingSnap = await getDoc(ref);
+        const existingSnap = await bacaDoc(ref, { koleksi: 'siswa' });
         if (existingSnap.exists()) {
           submitBtn.disabled = false;
           submitBtn.textContent = 'Simpan Siswa';
@@ -1222,8 +1469,12 @@ function bukaFormSiswa(siswaEdit = null) {
         });
         tampilkanSukses(`Siswa baru ${nama} (NIS ${nis}) berhasil ditambahkan.`);
       }
+      invalidasiCacheMaster({
+        siswa: true,
+        kelasList: [kelas, siswaEdit?.kelas].filter(Boolean)
+      });
       tutupModal();
-      await muatDataSiswa();
+      await muatDataSiswa({ paksa: true, muatSemuaAdmin: true });
     } catch (error) {
       submitBtn.disabled = false;
       submitBtn.textContent = isEdit ? 'Simpan Perubahan' : 'Simpan Siswa';
@@ -1259,8 +1510,9 @@ async function hapusSiswa(siswa) {
   const { db } = getFirebaseServices();
   try {
     await deleteDoc(doc(db, 'siswa', siswa.id));
+    invalidasiCacheMaster({ siswa: true, kelasList: [siswa.kelas] });
     tampilkanSukses(`Data siswa ${siswa.nama} berhasil dihapus.`);
-    await muatDataSiswa();
+    await muatDataSiswa({ paksa: true, muatSemuaAdmin: true });
   } catch (error) {
     try {
       handleFirestoreError(error, OperationType.DELETE, `siswa/${siswa.id}`);
@@ -1480,8 +1732,9 @@ async function simpanHasilImportBatch() {
     } else {
       tampilkanSukses(`${validRows.length} data siswa berhasil disimpan.${catatanLewat}`);
     }
+    invalidasiCacheMaster({ siswa: true, kelas: kelasBaruNamaList.length > 0 });
     tutupPratinjauImport();
-    await muatDataSiswa();
+    await muatDataSiswa({ paksa: true, muatSemuaAdmin: true });
   } catch (error) {
     if (btn) {
       btn.disabled = false;
@@ -2059,11 +2312,12 @@ async function bukaFormKelas(kelasEdit = null) {
         preValidated: cek
       });
 
+      invalidasiCacheMaster({ kelas: true });
       tutupModal();
       tampilkanSukses(
         isEdit ? `Kelas ${nama} berhasil diperbarui.` : `Kelas ${nama} berhasil ditambahkan.`
       );
-      await Promise.all([muatDataKelasDanMapel(), muatDaftarAkun(false)]);
+      await Promise.all([muatDataKelasDanMapel({ paksa: true }), muatDaftarAkun(false)]);
       sinkronkanDropdownKelas();
       renderHalamanAkademik();
       renderDaftarAkun();
@@ -2098,6 +2352,7 @@ async function hapusKelas(kelas) {
     return;
   }
 
+  await pastikanSiswaKelas(kelas.nama);
   const adaSiswa = daftarSiswa.some((s) => s.kelas === kelas.nama);
   if (adaSiswa) {
     tampilkanError(
@@ -2117,8 +2372,9 @@ async function hapusKelas(kelas) {
   const { db } = getFirebaseServices();
   try {
     await deleteDoc(doc(db, 'kelas', kelas.id));
+    invalidasiCacheMaster({ kelas: true });
     tampilkanSukses(`Kelas ${kelas.nama} berhasil dihapus.`);
-    await muatDataKelasDanMapel();
+    await muatDataKelasDanMapel({ paksa: true });
     sinkronkanDropdownKelas();
     renderHalamanAkademik();
   } catch (error) {
@@ -2331,9 +2587,10 @@ async function bukaFormMapel(mapelEdit = null) {
         await extraBatch.commit();
       }
 
+      invalidasiCacheMaster({ mapel: true });
       tutupModal();
       tampilkanSukses(`Mata pelajaran "${nama}" berhasil disimpan.`);
-      await Promise.all([muatDataKelasDanMapel(), muatDaftarAkun(false)]);
+      await Promise.all([muatDataKelasDanMapel({ paksa: true }), muatDaftarAkun(false)]);
       renderHalamanAkademik();
     } catch (error) {
       submitBtn.disabled = false;
@@ -2365,8 +2622,9 @@ async function hapusMapel(mapel) {
   const { db } = getFirebaseServices();
   try {
     await deleteDoc(doc(db, 'mapel', mapel.id));
+    invalidasiCacheMaster({ mapel: true });
     tampilkanSukses(`Mata pelajaran "${mapel.nama}" berhasil dihapus.`);
-    await muatDataKelasDanMapel();
+    await muatDataKelasDanMapel({ paksa: true });
     renderHalamanAkademik();
   } catch (error) {
     try {
@@ -3081,8 +3339,9 @@ async function bukaFormAkun(akunEdit = null) {
         );
       }
 
+      invalidasiCacheMaster({ kelas: true, mapel: true });
       tutupModal();
-      await Promise.all([muatDataKelasDanMapel(), muatDaftarAkun()]);
+      await Promise.all([muatDataKelasDanMapel({ paksa: true }), muatDaftarAkun()]);
       sinkronkanDropdownKelas();
       renderHalamanAkademik();
     } catch (error) {
@@ -3423,9 +3682,10 @@ async function bukaFormEditUndangan(inv) {
         updatedAt: serverTimestamp()
       });
 
+      invalidasiCacheMaster({ kelas: true, mapel: true });
       tutupModal();
       tampilkanSukses(`Undangan untuk ${nama} berhasil diperbarui.`);
-      await Promise.all([muatDataKelasDanMapel(), muatDaftarAkun()]);
+      await Promise.all([muatDataKelasDanMapel({ paksa: true }), muatDaftarAkun()]);
       sinkronkanDropdownKelas();
       renderHalamanAkademik();
     } catch (error) {
@@ -3741,11 +4001,12 @@ async function simpanHasilImportGuruBatch() {
     const infoTambahan = tambahan.length > 0 ? ` (${tambahan.join(', ')})` : '';
     const catatanLewat = skippedCount > 0 ? ` (${skippedCount} baris bermasalah dilewati.)` : '';
 
+    invalidasiCacheMaster({ kelas: kelasBaruList.length > 0, mapel: mapelBaruList.length > 0 });
     tampilkanSukses(
       `${validRows.length} undangan guru berhasil disimpan${infoTambahan}.${catatanLewat}`
     );
     tutupPratinjauImportGuru();
-    await Promise.all([muatDataKelasDanMapel(), muatDaftarAkun()]);
+    await Promise.all([muatDataKelasDanMapel({ paksa: true }), muatDaftarAkun()]);
   } catch (error) {
     if (btn) {
       btn.disabled = false;
@@ -3764,8 +4025,8 @@ export async function muatDaftarAkun(render = true) {
   const { db } = getFirebaseServices();
   try {
     const [usersSnap, undanganSnap] = await Promise.all([
-      getDocs(collection(db, 'users')),
-      getDocs(collection(db, 'undanganGuru'))
+      bacaDocs(collection(db, 'users'), { koleksi: 'users' }),
+      bacaDocs(collection(db, 'undanganGuru'), { koleksi: 'undanganGuru' })
     ]);
     const list = [];
     usersSnap.forEach((d) => list.push({ id: d.id, ...d.data() }));
@@ -4082,6 +4343,18 @@ function renderProgresBackup(langkahList, selesaiCount, teksStatus, hasilAkhir =
   `;
 }
 
+export async function perkiraanPembacaanSemuaKoleksi(aksi = 'cadangan') {
+  const { db } = getFirebaseServices();
+  const counts = await Promise.all(
+    KOLEKSI_BACKUP_LISTABLE.map((item) =>
+      hitungDokumen(collection(db, item.key), { aksi, koleksi: item.key }).catch(() => 0)
+    )
+  );
+  const totalListable = counts.reduce((acc, n) => acc + (Number(n) || 0), 0);
+  // 3 dokumen pengaturan dibaca via getDoc (bobotNilai, kkm, periodeAktif)
+  return totalListable + 3;
+}
+
 export async function cadangkanSemuaDataExcel() {
   if (!isAdmin()) {
     tampilkanError('Hanya Admin sekolah yang dapat mencadangkan semua data.');
@@ -4094,10 +4367,53 @@ export async function cadangkanSemuaDataExcel() {
   const labelAwal = btn ? btn.textContent : 'Cadangkan Semua Data ke Excel';
   if (btn) {
     btn.disabled = true;
-    btn.textContent = 'Sedang Mencadangkan...';
+    btn.textContent = 'Menghitung data...';
   }
 
   const { db } = getFirebaseServices();
+
+  try {
+    const estimasiTotal = await perkiraanPembacaanSemuaKoleksi('cadangan');
+    let lastBackupTs = 0;
+    try {
+      lastBackupTs = Number(window.localStorage?.getItem(LAST_BACKUP_TS_KEY) || 0);
+    } catch {
+      lastBackupTs = 0;
+    }
+    const baruSajaBackup =
+      lastBackupTs > 0 && Date.now() - lastBackupTs < 24 * 60 * 60 * 1000;
+    const catatan24Jam = baruSajaBackup
+      ? ' Catatan: Cadangan baru saja dijalankan dalam 24 jam terakhir.'
+      : '';
+
+    const yakin = await konfirmasiAksi({
+      title: 'Cadangkan Semua Data ke Excel?',
+      message: `Perkiraan pembacaan: ${estimasiTotal} dokumen. Jalankan hanya bila perlu.${catatan24Jam}`,
+      confirmLabel: 'Ya, Cadangkan Data'
+    });
+    if (!yakin) {
+      return false;
+    }
+  } catch {
+    // Jika hitung gagal, lanjutkan dengan konfirmasi sederhana
+    const yakin = await konfirmasiAksi({
+      title: 'Cadangkan Semua Data ke Excel?',
+      message:
+        'Cadangan akan membaca seluruh koleksi sekolah di database. Jalankan hanya bila perlu.',
+      confirmLabel: 'Ya, Cadangkan Data'
+    });
+    if (!yakin) {
+      return false;
+    }
+  } finally {
+    if (!btn) {
+      // no-op
+    }
+  }
+
+  if (btn) {
+    btn.textContent = 'Sedang Mencadangkan...';
+  }
 
   const langkahList = [
     { key: 'siswa', label: 'Data Siswa', state: 'wait', statusText: 'Menunggu' },
@@ -4160,7 +4476,10 @@ export async function cadangkanSemuaDataExcel() {
 
   try {
     await bacaKoleksi(0, async () => {
-      const snap = await getDocs(collection(db, 'siswa'));
+      const snap = await bacaDocs(collection(db, 'siswa'), {
+        aksi: 'cadangan',
+        koleksi: 'siswa'
+      });
       snap.forEach((d) => {
         const data = d.data();
         siswaList.push({
@@ -4179,39 +4498,57 @@ export async function cadangkanSemuaDataExcel() {
     });
 
     await bacaKoleksi(1, async () => {
-      const snap = await getDocs(collection(db, 'kelas'));
+      const snap = await bacaDocs(collection(db, 'kelas'), {
+        aksi: 'cadangan',
+        koleksi: 'kelas'
+      });
       snap.forEach((d) => kelasList.push({ id: d.id, ...d.data() }));
       kelasList.sort((a, b) => String(a.nama || a.id).localeCompare(String(b.nama || b.id), 'id'));
       return `${kelasList.length} data`;
     });
 
     await bacaKoleksi(2, async () => {
-      const snap = await getDocs(collection(db, 'mapel'));
+      const snap = await bacaDocs(collection(db, 'mapel'), {
+        aksi: 'cadangan',
+        koleksi: 'mapel'
+      });
       snap.forEach((d) => mapelList.push({ id: d.id, ...d.data() }));
       mapelList.sort((a, b) => String(a.nama || '').localeCompare(String(b.nama || ''), 'id'));
       return `${mapelList.length} data`;
     });
 
     await bacaKoleksi(3, async () => {
-      const snap = await getDocs(collection(db, 'absensi'));
+      const snap = await bacaDocs(collection(db, 'absensi'), {
+        aksi: 'cadangan',
+        koleksi: 'absensi'
+      });
       snap.forEach((d) => absensiList.push({ id: d.id, ...d.data() }));
       return `${absensiList.length} data`;
     });
 
     await bacaKoleksi(4, async () => {
-      const snap = await getDocs(collection(db, 'rekapAbsen'));
+      const snap = await bacaDocs(collection(db, 'rekapAbsen'), {
+        aksi: 'cadangan',
+        koleksi: 'rekapAbsen'
+      });
       snap.forEach((d) => rekapAbsenList.push({ id: d.id, ...d.data() }));
       return `${rekapAbsenList.length} data`;
     });
 
     await bacaKoleksi(5, async () => {
-      const snap = await getDocs(collection(db, 'nilai'));
+      const snap = await bacaDocs(collection(db, 'nilai'), {
+        aksi: 'cadangan',
+        koleksi: 'nilai'
+      });
       snap.forEach((d) => nilaiList.push({ id: d.id, ...d.data() }));
       return `${nilaiList.length} data`;
     });
 
     await bacaKoleksi(6, async () => {
-      const snap = await getDocs(collection(db, 'users'));
+      const snap = await bacaDocs(collection(db, 'users'), {
+        aksi: 'cadangan',
+        koleksi: 'users'
+      });
       snap.forEach((d) => usersList.push({ id: d.id, ...d.data() }));
       usersList.sort((a, b) => String(a.nama || '').localeCompare(String(b.nama || ''), 'id'));
       daftarAkun = usersList;
@@ -4220,7 +4557,10 @@ export async function cadangkanSemuaDataExcel() {
     });
 
     await bacaKoleksi(7, async () => {
-      const snap = await getDocs(collection(db, 'undanganGuru'));
+      const snap = await bacaDocs(collection(db, 'undanganGuru'), {
+        aksi: 'cadangan',
+        koleksi: 'undanganGuru'
+      });
       snap.forEach((d) => undanganGuruList.push({ id: d.id, ...d.data() }));
       undanganGuruList.sort((a, b) => String(a.nama || '').localeCompare(String(b.nama || ''), 'id'));
       daftarUndanganGuru = undanganGuruList;
@@ -4228,22 +4568,37 @@ export async function cadangkanSemuaDataExcel() {
     });
 
     await bacaKoleksi(8, async () => {
-      const snap = await getDocs(collection(db, 'arsipKelas'));
+      const snap = await bacaDocs(collection(db, 'arsipKelas'), {
+        aksi: 'cadangan',
+        koleksi: 'arsipKelas'
+      });
       snap.forEach((d) => arsipKelasList.push({ id: d.id, ...d.data() }));
       return `${arsipKelasList.length} data`;
     });
 
     await bacaKoleksi(9, async () => {
-      const snap = await getDocs(collection(db, 'riwayatPeriode'));
+      const snap = await bacaDocs(collection(db, 'riwayatPeriode'), {
+        aksi: 'cadangan',
+        koleksi: 'riwayatPeriode'
+      });
       snap.forEach((d) => riwayatPeriodeList.push({ id: d.id, ...d.data() }));
       return `${riwayatPeriodeList.length} data`;
     });
 
     await bacaKoleksi(10, async () => {
       const [bobotSnap, kkmSnap, periodeSnap] = await Promise.all([
-        getDoc(doc(db, 'pengaturan', 'bobotNilai')),
-        getDoc(doc(db, 'pengaturan', 'kkm')),
-        getDoc(doc(db, 'pengaturan', 'periodeAktif'))
+        bacaDoc(doc(db, 'pengaturan', 'bobotNilai'), {
+          aksi: 'cadangan',
+          koleksi: 'pengaturan'
+        }),
+        bacaDoc(doc(db, 'pengaturan', 'kkm'), {
+          aksi: 'cadangan',
+          koleksi: 'pengaturan'
+        }),
+        bacaDoc(doc(db, 'pengaturan', 'periodeAktif'), {
+          aksi: 'cadangan',
+          koleksi: 'pengaturan'
+        })
       ]);
       if (bobotSnap.exists()) {
         const d = bobotSnap.data() || {};
@@ -4289,6 +4644,12 @@ export async function cadangkanSemuaDataExcel() {
       });
       tampilkanError(pesanGagalSemua);
       return false;
+    }
+
+    try {
+      window.localStorage?.setItem(LAST_BACKUP_TS_KEY, String(Date.now()));
+    } catch {
+      // Abaikan
     }
 
     const fileName = exportBackupSemuaDataExcel({
@@ -4384,6 +4745,7 @@ export function initHalamanSiswa() {
 
     try {
       tampilkanInfo('Sedang membaca dan memeriksa file Excel siswa...');
+      await pastikanSemuaSiswaAdmin();
       const kelasValidList = daftarKelas.map((k) => k.nama || k.id).filter(Boolean);
       const existingNisSet = new Set(daftarSiswa.map((s) => s.id));
       const { allRows, validRows, invalidRows, kelasBaruList } = await parseSiswaExcelFile(file, {
@@ -4478,6 +4840,8 @@ export function initHalamanSiswa() {
 
 export function resetStateAplikasi() {
   daftarSiswa = [];
+  loadedSiswaKelasSet.clear();
+  semuaSiswaAdminDimuat = false;
   daftarKelas = [];
   daftarMapel = [];
   daftarAkun = [];
